@@ -418,3 +418,24 @@ entrypoint = "./functions/api-auth/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/nx-ussd/*.html" ]
+
+[functions.nx-sms-gateway]
+verify_jwt = false
+
+[functions.fmcg-api]
+verify_jwt = false
+
+[functions.quotation-sender]
+verify_jwt = false
+
+[functions.price-triage]
+verify_jwt = false
+
+[functions.nx-embed]
+verify_jwt = false
+
+[functions.partner-auth-service]
+verify_jwt = false
+
+[functions.staff-auth-service]
+verify_jwt = false
