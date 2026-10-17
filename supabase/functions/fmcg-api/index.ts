@@ -1,5 +1,6 @@
 // ============================================================
 // NX Network — Partner API (FMCG + Wholesaler + Logistics)
+// v9: rate limiting (100 req / 60s per partner+endpoint)
 // ============================================================
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -16,8 +17,8 @@ const CORS = {
   "Access-Control-Allow-Headers": "Content-Type, X-API-Key, X-Admin-Secret",
 };
 
-function json(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...CORS } });
+function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...CORS, ...extraHeaders } });
 }
 
 async function hashKey(key: string): Promise<string> {
@@ -38,7 +39,7 @@ async function verifyKey(req: Request): Promise<{ partner: any; keyRecord: any; 
   const keyHash = await hashKey(apiKey);
   const { data: keyRecord, error } = await supabase
     .from("api_keys")
-    .select("*, partner:partners(id, company_name, status)")
+    .select("*")
     .eq("key_hash", keyHash)
     .eq("revoked", false)
     .maybeSingle();
@@ -47,12 +48,56 @@ async function verifyKey(req: Request): Promise<{ partner: any; keyRecord: any; 
   if (keyRecord.expires_at && new Date() > new Date(keyRecord.expires_at))
     return { partner: null, keyRecord: null, error: "API key expired" };
 
-  const { data: fmcgPartner } = await supabase.from("fmcg_partners").select("*").eq("id", keyRecord.partner_id).maybeSingle();
-  return { partner: fmcgPartner || keyRecord.partner, keyRecord };
+  const { data: partner } = await supabase.from("fmcg_partners").select("*").eq("id", keyRecord.partner_id).maybeSingle();
+  if (!partner?.active) return { partner: null, keyRecord: null, error: "Partner account suspended or not found" };
+
+  return { partner, keyRecord };
 }
 
 function hasScope(keyRecord: any, required: string): boolean {
   return (keyRecord?.scope || []).includes(required);
+}
+
+// ── RATE LIMITER ─────────────────────────────────────────
+// key = partner_id:endpoint, scope column separates fmcg-api vs api-auth
+// namespaces sharing the same nx_rate_limits table.
+async function checkRateLimit(
+  partnerId: string, endpoint: string, scopeNs: string,
+  limit = 100, windowSec = 60
+): Promise<{ ok: boolean; retryAfter?: number }> {
+  const key = `${partnerId}:${endpoint}`;
+  const now = new Date();
+
+  const { data: row } = await supabase
+    .from("nx_rate_limits")
+    .select("*")
+    .eq("scope", scopeNs)
+    .eq("key", key)
+    .maybeSingle();
+
+  if (!row) {
+    await supabase.from("nx_rate_limits").insert({ scope: scopeNs, key, hit_count: 1, window_start: now.toISOString() });
+    return { ok: true };
+  }
+
+  const windowStart = new Date(row.window_start);
+  const elapsed = (now.getTime() - windowStart.getTime()) / 1000;
+
+  if (elapsed > windowSec) {
+    await supabase.from("nx_rate_limits").update({ hit_count: 1, window_start: now.toISOString() }).eq("id", row.id);
+    return { ok: true };
+  }
+
+  if (row.hit_count >= limit) {
+    return { ok: false, retryAfter: Math.ceil(windowSec - elapsed) };
+  }
+
+  await supabase.from("nx_rate_limits").update({ hit_count: row.hit_count + 1 }).eq("id", row.id);
+  return { ok: true };
+}
+
+function rateLimited(retryAfter: number) {
+  return json({ error: "Rate limit exceeded" }, 429, { "Retry-After": String(retryAfter) });
 }
 
 Deno.serve(async (req) => {
@@ -61,7 +106,7 @@ Deno.serve(async (req) => {
   const url      = new URL(req.url);
   const endpoint = url.pathname.split("/").filter(Boolean).pop();
 
-  // ── GENERATE KEY (admin) ─────────────────────────────────
+  // ── GENERATE KEY (admin) — rate-limit exempt ─────────────
   if (endpoint === "generate-key" && req.method === "POST") {
     if (req.headers.get("X-Admin-Secret") !== ADMIN_SECRET) return json({ error: "Unauthorized" }, 401);
     const body = await req.json().catch(() => null);
@@ -73,7 +118,7 @@ Deno.serve(async (req) => {
     const scopeMap: Record<string, string[]> = {
       fmcg:       ["demand:read", "batch:bid", "margin:write", "prices:read"],
       wholesaler: ["batch:read", "fulfil:write", "invoice:write"],
-      logistics:  ["restock:read", "delivery:write"],
+      logistics:  ["job:read", "job:bid", "delivery:write"],
     };
 
     const { data: fp, error: fpErr } = await supabase.from("fmcg_partners").insert({ name, contact: contact ?? null, partner_type, active: true }).select("id, name").single();
@@ -91,7 +136,7 @@ Deno.serve(async (req) => {
     return json({ message: "Key generated — save this, it will NOT be shown again.", partner_id: fp.id, name: fp.name, partner_type, scope: scopeMap[partner_type], api_key: rawKey });
   }
 
-  // ── REVOKE KEY (admin) ───────────────────────────────────
+  // ── REVOKE KEY (admin) — rate-limit exempt ───────────────
   if (endpoint === "revoke-key" && req.method === "POST") {
     if (req.headers.get("X-Admin-Secret") !== ADMIN_SECRET) return json({ error: "Unauthorized" }, 401);
     const body = await req.json().catch(() => null);
@@ -104,6 +149,8 @@ Deno.serve(async (req) => {
   if (endpoint === "status" && req.method === "GET") {
     const { partner, keyRecord, error } = await verifyKey(req);
     if (!partner) return json({ error }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     return json({ name: partner.name, partner_type: keyRecord.partner_type, scope: keyRecord.scope, active: partner.active });
   }
 
@@ -114,6 +161,8 @@ Deno.serve(async (req) => {
   if (endpoint === "contribute" && req.method === "POST") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "margin:write")) return json({ error: "Insufficient scope" }, 403);
     const body = await req.json().catch(() => null);
     const { merchant_code, contribution_amount, effective_from, effective_to, notes } = body || {};
@@ -133,6 +182,8 @@ Deno.serve(async (req) => {
   if (endpoint === "demand" && req.method === "GET") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "demand:read")) return json({ error: "Insufficient scope" }, 403);
     const { data } = await supabase.from("restock_requests").select("sku_code, sku_name, quantity, variant_code, merchant_code, requested_at").eq("status", "pending").order("requested_at", { ascending: false });
     return json({ demand: data || [] });
@@ -145,6 +196,8 @@ Deno.serve(async (req) => {
   if (endpoint === "batches" && req.method === "GET") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "batch:read")) return json({ error: "Insufficient scope" }, 403);
     const { data, error } = await supabase.from("restock_batches").select("id, sku_code, variant_code, total_quantity, merchant_count, status, offered_price, created_at").eq("wholesaler_id", partner.id).order("created_at", { ascending: false });
     if (error) return json({ error: error.message }, 500);
@@ -154,17 +207,22 @@ Deno.serve(async (req) => {
   if (endpoint === "invoices" && req.method === "GET") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "batch:read")) return json({ error: "Insufficient scope" }, 403);
     const { data, error } = await supabase.from("restock_invoices").select("id, merchant_code, invoice_amount, nx_paid, cash_due, status, logistics_status, created_at, fulfilled_at").eq("wholesaler_id", partner.id).order("created_at", { ascending: false });
     if (error) return json({ error: error.message }, 500);
     return json({ invoices: data || [] });
   }
 
-  // POST /fulfil — FIXED: invoice amount now uses each merchant's actual
-  // requested quantity × unit price, not a flat batch average.
+  // POST /fulfil — marks batch fulfilled, bills each merchant by their own
+  // quantity, and now creates one open delivery_job per invoice so
+  // logistics partners can bid on it via the marketplace below.
   if (endpoint === "fulfil" && req.method === "POST") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "fulfil:write")) return json({ error: "Insufficient scope" }, 403);
 
     const body = await req.json().catch(() => null);
@@ -179,7 +237,6 @@ Deno.serve(async (req) => {
 
     const { data: requests } = await supabase.from("restock_requests").select("id, merchant_code, merchant_phone, quantity").eq("batch_id", body.batch_id).eq("status", "approved");
 
-    // Each merchant billed for their OWN quantity × unit price — not a batch average
     const unitPrice = batch.offered_price || 0;
     const invoiceInserts = (requests || []).map(r => ({
       merchant_code:      r.merchant_code,
@@ -188,21 +245,49 @@ Deno.serve(async (req) => {
       wholesaler_name:    partner.name,
       invoice_amount:     (r.quantity || 0) * unitPrice,
       status:             "pending",
-      logistics_status:   "pending_dispatch",
+      logistics_status:   "awaiting_bids",
       notes:              body.notes ?? null,
     }));
 
+    let jobsCreated = 0;
     if (invoiceInserts.length > 0) {
-      const { error: invErr } = await supabase.from("restock_invoices").insert(invoiceInserts);
+      const { data: insertedInvoices, error: invErr } = await supabase
+        .from("restock_invoices").insert(invoiceInserts).select("id, merchant_code");
       if (invErr) return json({ error: "Batch updated but invoice creation failed", detail: invErr.message }, 500);
+
+      // Create one open delivery job per invoice
+      const jobInserts = (insertedInvoices || []).map(inv => ({
+        restock_invoice_id: inv.id,
+        merchant_code:      inv.merchant_code,
+        pickup_location:    partner.name,
+        status:             "open",
+      }));
+      const { data: insertedJobs, error: jobErr } = await supabase
+        .from("delivery_jobs").insert(jobInserts).select("id, restock_invoice_id");
+
+      if (!jobErr && insertedJobs) {
+        jobsCreated = insertedJobs.length;
+        // Link each invoice back to its job
+        for (const job of insertedJobs) {
+          await supabase.from("restock_invoices")
+            .update({ delivery_job_id: job.id })
+            .eq("id", job.restock_invoice_id);
+        }
+      }
     }
 
-    return json({ success: true, batch_id: body.batch_id, sku_code: batch.sku_code, invoices_created: invoiceInserts.length, message: `Batch fulfilled. ${invoiceInserts.length} invoice(s) created, billed per merchant quantity.` });
+    return json({
+      success: true, batch_id: body.batch_id, sku_code: batch.sku_code,
+      invoices_created: invoiceInserts.length, delivery_jobs_opened: jobsCreated,
+      message: `Batch fulfilled. ${invoiceInserts.length} invoice(s) created, billed per merchant quantity. ${jobsCreated} delivery job(s) opened for bidding.`
+    });
   }
 
   if (endpoint === "invoice" && req.method === "PATCH") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "invoice:write")) return json({ error: "Insufficient scope" }, 403);
     const body = await req.json().catch(() => null);
     if (!body?.invoice_id) return json({ error: "invoice_id required" }, 400);
@@ -219,37 +304,172 @@ Deno.serve(async (req) => {
   }
 
   // ════════════════════════════════════════════════════════
-  // LOGISTICS (3PL) ENDPOINTS
+  // NX_LOGISTICS ENDPOINTS — job bidding marketplace
   // ════════════════════════════════════════════════════════
 
-  // GET /dispatch — invoices ready for pickup (pending_dispatch or in_transit)
+  // GET /jobs — open jobs available to bid on. Sealed: no competing bid
+  // amounts are ever exposed, only the job itself.
+  if (endpoint === "jobs" && req.method === "GET") {
+    const { partner, keyRecord, error: authErr } = await verifyKey(req);
+    if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
+    if (!hasScope(keyRecord, "job:read")) return json({ error: "Insufficient scope" }, 403);
+
+    const { data, error } = await supabase
+      .from("delivery_jobs")
+      .select("id, merchant_code, pickup_location, status, created_at, restock_invoices!delivery_jobs_restock_invoice_id_fkey(invoice_amount)")
+      .eq("status", "open")
+      .order("created_at", { ascending: true });
+
+    if (error) return json({ error: error.message }, 500);
+
+    // Flag whether THIS partner already has a pending bid on each job
+    const jobIds = (data || []).map(j => j.id);
+    const { data: myBids } = jobIds.length
+      ? await supabase.from("delivery_job_bids").select("job_id, bid_amount, eta_minutes")
+          .in("job_id", jobIds).eq("partner_id", partner.id)
+      : { data: [] };
+
+    const bidMap = new Map((myBids || []).map(b => [b.job_id, b]));
+    const jobs = (data || []).map(j => ({
+      id: j.id,
+      merchant_code: j.merchant_code,
+      pickup_location: j.pickup_location,
+      invoice_value: (j as any).restock_invoices?.invoice_amount ?? null,
+      created_at: j.created_at,
+      your_bid: bidMap.get(j.id) || null,
+    }));
+
+    return json({ jobs });
+  }
+
+  // GET /jobs/mine — jobs assigned to the calling partner (their active work)
+  if (endpoint === "mine" && req.method === "GET") {
+    const { partner, keyRecord, error: authErr } = await verifyKey(req);
+    if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
+    if (!hasScope(keyRecord, "job:read")) return json({ error: "Insufficient scope" }, 403);
+
+    const { data, error } = await supabase
+      .from("delivery_jobs")
+      .select("id, merchant_code, pickup_location, status, created_at, assigned_at, delivered_at, restock_invoice_id")
+      .eq("assigned_partner_id", partner.id)
+      .order("assigned_at", { ascending: false });
+
+    if (error) return json({ error: error.message }, 500);
+    return json({ jobs: data || [] });
+  }
+
+  // POST /bid — submit or update a bid on an open job
+  if (endpoint === "bid" && req.method === "POST") {
+    const { partner, keyRecord, error: authErr } = await verifyKey(req);
+    if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
+    if (!hasScope(keyRecord, "job:bid")) return json({ error: "Insufficient scope" }, 403);
+
+    const body = await req.json().catch(() => null);
+    if (!body?.job_id || !body?.bid_amount) return json({ error: "job_id and bid_amount required" }, 400);
+    if (Number(body.bid_amount) <= 0) return json({ error: "bid_amount must be positive" }, 400);
+
+    const { data: job } = await supabase.from("delivery_jobs").select("id, status").eq("id", body.job_id).maybeSingle();
+    if (!job) return json({ error: "Job not found" }, 404);
+    if (job.status !== "open") return json({ error: `Job is no longer open (status: ${job.status})` }, 409);
+
+    const { error: bidErr } = await supabase.from("delivery_job_bids").upsert({
+      job_id: body.job_id,
+      partner_id: partner.id,
+      bid_amount: Number(body.bid_amount),
+      eta_minutes: body.eta_minutes ? Number(body.eta_minutes) : null,
+      status: "pending",
+    }, { onConflict: "job_id,partner_id" });
+
+    if (bidErr) return json({ error: "Failed to submit bid", detail: bidErr.message }, 500);
+    return json({ success: true, job_id: body.job_id, bid_amount: Number(body.bid_amount) });
+  }
+
+  // POST /jobs/accept-bid (admin) — rate-limit exempt, picks a winning bid,
+  // assigns the job, rejects competing bids, and locks the job to that
+  // partner only.
+  if (endpoint === "accept-bid" && req.method === "POST") {
+    if (req.headers.get("X-Admin-Secret") !== ADMIN_SECRET) return json({ error: "Unauthorized" }, 401);
+    const body = await req.json().catch(() => null);
+    if (!body?.bid_id) return json({ error: "bid_id required" }, 400);
+
+    const { data: bid } = await supabase.from("delivery_job_bids").select("*").eq("id", body.bid_id).maybeSingle();
+    if (!bid) return json({ error: "Bid not found" }, 404);
+    if (bid.status !== "pending") return json({ error: `Bid already ${bid.status}` }, 409);
+
+    const { data: job } = await supabase.from("delivery_jobs").select("*").eq("id", bid.job_id).maybeSingle();
+    if (!job || job.status !== "open") return json({ error: "Job is no longer open" }, 409);
+
+    // Assign the job
+    await supabase.from("delivery_jobs").update({
+      status: "assigned", assigned_partner_id: bid.partner_id, assigned_at: new Date().toISOString(),
+    }).eq("id", job.id);
+
+    // Accept the winning bid, reject the rest
+    await supabase.from("delivery_job_bids").update({ status: "accepted" }).eq("id", bid.id);
+    await supabase.from("delivery_job_bids").update({ status: "rejected" })
+      .eq("job_id", job.id).neq("id", bid.id);
+
+    // Flip the invoice into the pickup-tracking pipeline now that it's assigned
+    await supabase.from("restock_invoices")
+      .update({ logistics_status: "pending_dispatch" })
+      .eq("id", job.restock_invoice_id);
+
+    return json({ success: true, job_id: job.id, assigned_partner_id: bid.partner_id, bid_amount: bid.bid_amount });
+  }
+
+  // GET /dispatch — legacy alias, now ownership-scoped to assigned jobs only
+  // (previously showed ALL pending_dispatch invoices to ANY logistics key —
+  // that was a real gap; fixed here by routing through delivery_jobs).
   if (endpoint === "dispatch" && req.method === "GET") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
-    if (!hasScope(keyRecord, "restock:read")) return json({ error: "Insufficient scope" }, 403);
-    const { data, error } = await supabase.from("restock_invoices")
-      .select("id, merchant_code, invoice_amount, logistics_status, wholesaler_name, created_at")
-      .in("logistics_status", ["pending_dispatch", "in_transit"])
-      .order("created_at", { ascending: true });
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
+    if (!hasScope(keyRecord, "job:read")) return json({ error: "Insufficient scope" }, 403);
+
+    const { data, error } = await supabase
+      .from("delivery_jobs")
+      .select("id, merchant_code, pickup_location, status, assigned_at, restock_invoices(invoice_amount, logistics_status)")
+      .eq("assigned_partner_id", partner.id)
+      .in("status", ["assigned", "in_transit"]);
+
     if (error) return json({ error: error.message }, 500);
     return json({ deliveries: data || [] });
   }
 
-  // PATCH /delivery — update logistics status, optionally attach driver + confirm delivery
-  // Body: { invoice_id, logistics_status, driver_name?, delivered_by? }
+  // PATCH /delivery — update delivery status. NOW OWNERSHIP-CHECKED:
+  // only the partner assigned to a job can update it. Closes the hole
+  // where any logistics key could mark any invoice as delivered.
   if (endpoint === "delivery" && req.method === "PATCH") {
     const { partner, keyRecord, error: authErr } = await verifyKey(req);
     if (!partner) return json({ error: authErr }, 401);
+    const rl = await checkRateLimit(String(partner.id), endpoint, "fmcg-api");
+    if (!rl.ok) return rateLimited(rl.retryAfter!);
     if (!hasScope(keyRecord, "delivery:write")) return json({ error: "Insufficient scope" }, 403);
 
     const body = await req.json().catch(() => null);
     if (!body?.invoice_id || !body?.logistics_status) return json({ error: "invoice_id and logistics_status required" }, 400);
 
-    const validStatuses = ["pending_dispatch", "in_transit", "delivered", "failed"];
+    const validStatuses = ["in_transit", "delivered", "failed"];
     if (!validStatuses.includes(body.logistics_status)) return json({ error: `logistics_status must be one of: ${validStatuses.join(", ")}` }, 400);
 
-    const { data: invoice } = await supabase.from("restock_invoices").select("id, merchant_code").eq("id", body.invoice_id).maybeSingle();
+    const { data: invoice } = await supabase.from("restock_invoices")
+      .select("id, merchant_code, delivery_job_id").eq("id", body.invoice_id).maybeSingle();
     if (!invoice) return json({ error: "Invoice not found" }, 404);
+
+    // Ownership check: this invoice's job must be assigned to the calling partner
+    if (!invoice.delivery_job_id) return json({ error: "No delivery job linked to this invoice" }, 409);
+    const { data: job } = await supabase.from("delivery_jobs")
+      .select("id, assigned_partner_id").eq("id", invoice.delivery_job_id).maybeSingle();
+    if (!job || job.assigned_partner_id !== partner.id) {
+      return json({ error: "This delivery is not assigned to you" }, 403);
+    }
 
     const updates: Record<string, any> = { logistics_status: body.logistics_status, updated_at: new Date().toISOString() };
     if (body.driver_name  !== undefined) updates.driver_name  = body.driver_name;
@@ -258,6 +478,13 @@ Deno.serve(async (req) => {
 
     const { error: updateErr } = await supabase.from("restock_invoices").update(updates).eq("id", body.invoice_id);
     if (updateErr) return json({ error: updateErr.message }, 500);
+
+    // Mirror status onto the job record too
+    const jobStatus = body.logistics_status === "delivered" ? "delivered"
+      : body.logistics_status === "failed" ? "failed" : "in_transit";
+    const jobUpdates: Record<string, any> = { status: jobStatus };
+    if (jobStatus === "delivered") jobUpdates.delivered_at = new Date().toISOString();
+    await supabase.from("delivery_jobs").update(jobUpdates).eq("id", job.id);
 
     return json({ success: true, invoice_id: body.invoice_id, logistics_status: body.logistics_status });
   }

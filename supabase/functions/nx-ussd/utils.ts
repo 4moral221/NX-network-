@@ -1,6 +1,13 @@
 import { TIER_CONFIG, MIN_DENOMINATION, SKU_VARIANTS, T, SKU } from "./config.ts";
 import { supabase } from "./db.ts";
 
+export interface HandlerResult {
+  text: string;
+  terminal: boolean;
+}
+export function CON(text: string): HandlerResult { return { text, terminal: false }; }
+export function END(text: string): HandlerResult { return { text, terminal: true }; }
+
 export function tierConfig(user: any) {
   return TIER_CONFIG[user?.franchise_tier ?? "BASIC"] ?? TIER_CONFIG["BASIC"];
 }
@@ -63,39 +70,14 @@ export async function hashPin(pin: string, _phone: string): Promise<string> {
   return data;
 }
 
-export async function verifyPin(pin: string, hash: string | null | undefined, phone: string = ""): Promise<boolean> {
+export async function verifyPin(pin: string, hash: string | null | undefined, _phone: string = ""): Promise<boolean> {
   if (!hash) return false;
-  if (hash === pin) return true;
-
-  try {
-    const phoneWithPlus = phone.startsWith("+") ? phone : `+${phone}`;
-    const phoneWithoutPlus = phone.replace(/^\+/, "");
-
-    const msgWithPlus = new TextEncoder().encode(pin + phoneWithPlus);
-    const bufWithPlus = await crypto.subtle.digest("SHA-256", msgWithPlus);
-    const shaWithPlus = Array.from(new Uint8Array(bufWithPlus)).map(b => b.toString(16).padStart(2, "0")).join("");
-    if (hash === shaWithPlus) return true;
-
-    const msgWithoutPlus = new TextEncoder().encode(pin + phoneWithoutPlus);
-    const bufWithoutPlus = await crypto.subtle.digest("SHA-256", msgWithoutPlus);
-    const shaWithoutPlus = Array.from(new Uint8Array(bufWithoutPlus)).map(b => b.toString(16).padStart(2, "0")).join("");
-    if (hash === shaWithoutPlus) return true;
-
-    const msgUint8Alone = new TextEncoder().encode(pin);
-    const hashBufferAlone = await crypto.subtle.digest("SHA-256", msgUint8Alone);
-    const shaAlone = Array.from(new Uint8Array(hashBufferAlone)).map(b => b.toString(16).padStart(2, "0")).join("");
-    if (hash === shaAlone) return true;
-  } catch (e) {
-    // Ignore hashing error
-  }
-
   try {
     const { data, error } = await supabase.rpc("verify_password", { password: pin, hash });
     if (!error && data === true) return true;
   } catch (e) {
     // Ignore bcrypt salt format mismatch
   }
-
   return false;
 }
 
@@ -108,14 +90,55 @@ export function normalizePhoneNumber(phone: string): string {
     clean = '+254' + clean;
   } else if (clean.startsWith('254') && !clean.startsWith('+')) {
     clean = '+' + clean;
-  } else if (!clean.startsWith('+') && clean.length > 0) {
-    clean = '+' + clean;
   }
   return clean;
 }
 
-export function merchantMenuStr(user: any, lang: string): string {
+export function generateTxnCode(seed?: string): string {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  let next: () => number;
+
+  if (seed) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let state = (h >>> 0) || 1;
+    next = () => {
+      state ^= state << 13; state >>>= 0;
+      state ^= state >>> 17;
+      state ^= state << 5; state >>>= 0;
+      return state / 4294967296;
+    };
+  } else {
+    next = Math.random;
+  }
+
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(next() * chars.length)];
+  }
+  if (!/[0-9]/.test(code)) {
+    const pos = Math.floor(next() * code.length);
+    code = code.slice(0, pos) + String(Math.floor(next() * 10)) + code.slice(pos + 1);
+  }
+  return "NX" + code;
+}
+
+// id 64 Step 2: option 7 "Price pending sales" is only listed when the caller
+// has already established that unpriced items exist (hasUnpriced). Kept sync on
+// purpose: the count/lookup is done by the caller, not here.
+export function merchantMenuStr(user: any, lang: string, hasUnpriced = false): string {
+  if (user?.is_pilot) {
+    let menu = t(lang, "merchant_menu_pilot");
+    menu += `\n6 Family Payment`;
+    if (hasUnpriced) menu += `\n${t(lang, "merchant_price_pending")}`;
+    return menu;
+  }
   let menu = t(lang, "merchant_menu");
   if (user?.franchise_tier === "HUB") menu += `\n5 My Hub`;
+  menu += `\n6 Family Payment`;
+  if (hasUnpriced) menu += `\n${t(lang, "merchant_price_pending")}`;
   return menu;
 }

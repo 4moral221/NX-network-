@@ -1,94 +1,232 @@
-import { supabase, getPool, getRemainingPool, getBalance } from "../db.ts";
-import { t, merchantMenuStr, tierConfig, floorToFive } from "../utils.ts";
-import { SKU } from "../config.ts";
-import { handleHubMenu } from "./hub.ts";
+import { supabase, getPool, getRemainingPool, getBalance, checkSecurityLimits, sendSms, SMS_SHORTCODE,
+         getFamilyAccountByCode, getFamilyPinnedMerchants, getFamilyDailySpent } from "../db.ts";
+import { CON, END, HandlerResult, t, merchantMenuStr, tierConfig, floorToFive, isValidAmount } from "../utils.ts";
+import { RouteObject } from "../route_types.ts";
+import { RESTOCK_PHONE } from "../config.ts";
 
-export async function handleMerchantMenu(phoneNumber: string, lang: string, parts: string[], user: any) {
-  const subChoice = parts[1];
-  if (!subChoice) return `CON ${merchantMenuStr(user, lang)}`;
-  switch (subChoice) {
-    case "1": return await handleNxWallet(phoneNumber, lang, parts, user);
-    case "2": return await handleRestock(phoneNumber, lang, parts, user);
-    case "3": return await handleSettings(phoneNumber, lang, parts, user);
-    case "4": return await handleConfirmDelivery(phoneNumber, lang, parts, user);
-    case "5": if (user.franchise_tier !== "HUB") return `END Not a Hub.`; return await handleHubMenu(phoneNumber, lang, parts, user);
-    default:  return `CON ${merchantMenuStr(user, lang)}`;
+const FAMILY_PAYMENT_MAX_KES = 3000;
+
+const PILOT_BLOCKED_SCREENS = new Set(["RESTOCK", "CONFIRM_DELIVERY"]);
+
+export async function handleMerchantMenuScreen(route: RouteObject, user: any, hasUnpriced = false): Promise<HandlerResult> {
+  const { lang, screen } = route;
+
+  if (user?.is_pilot && (PILOT_BLOCKED_SCREENS.has(screen) || screen.startsWith("HUB_"))) {
+    return END(t(lang, "pilot_feature_unavailable"));
   }
+
+  if (screen === "MERCHANT_MENU") return CON(merchantMenuStr(user, lang, hasUnpriced));
+  if (screen === "WALLET_VIEW" || screen === "WALLET_DAILY" || screen === "WALLET_SETTLE_CONFIRM") return handleNxWallet(route, user);
+  if (screen === "RESTOCK") return END(t(lang, "restock_redirect", { shortcode: SMS_SHORTCODE }));
+  if (screen === "SETTINGS_MENU" || screen === "SETTINGS_VIEW_CODE" || screen === "SETTINGS_ACCEPT_PCT" || screen === "SETTINGS_TIER") return handleSettings(route, user);
+  if (screen === "CONFIRM_DELIVERY") return handleConfirmDelivery(route, user);
+  if (screen === "MERCHANT_FAMILY_PAY_CODE" || screen === "MERCHANT_FAMILY_PAY_AMOUNT" || screen === "MERCHANT_FAMILY_PAY_CONFIRM") return handleFamilyPayment(route, user);
+  if (screen.startsWith("HUB_")) {
+    if (user.franchise_tier !== "HUB") return END(t(lang, "not_a_hub"));
+    const { handleHubMenuScreen } = await import("./hub.ts");
+    return handleHubMenuScreen(route, user);
+  }
+  return CON(merchantMenuStr(user, lang, hasUnpriced));
 }
 
-async function handleNxWallet(phoneNumber: string, lang: string, parts: string[], user: any) {
+async function handleNxWallet(route: RouteObject, user: any): Promise<HandlerResult> {
+  const { lang, phone, ctx, screen, step } = route;
   const pool = await getPool(user.merchant_code);
   const remaining = await getRemainingPool(user.merchant_code);
-  const earnings = await getBalance(phoneNumber);
+  const earnings = await getBalance(phone);
   const utilization = pool > 0 ? ((1 - (remaining / pool)) * 100) : 100;
   const cfg = tierConfig(user);
   const usable = floorToFive(earnings * cfg.poolRate);
-  const action = parts[2];
-  if (!action) return `CON ${t(lang, "nx_wallet", { code: user.merchant_code, pool: pool.toFixed(0), redeemed: earnings.toFixed(0), usable: usable.toFixed(0), util: utilization.toFixed(0), rate: (cfg.poolRate * 100).toFixed(0) })}\n1 Daily Summary\n2 Settle Invoice`;
-  if (action === "1") {
+
+  if (screen === "WALLET_VIEW") {
+    return CON(t(lang, "nx_wallet", {
+      code: user.merchant_code, pool: pool.toFixed(0), redeemed: earnings.toFixed(0),
+      usable: usable.toFixed(0), util: utilization.toFixed(0), rate: (cfg.poolRate * 100).toFixed(0),
+    }) + "\n1 Daily Summary\n2 Settle Invoice");
+  }
+
+  if (screen === "WALLET_DAILY") {
     const { data: stats } = await supabase.from("v_merchant_stats_daily").select("*").eq("merchant_code", user.merchant_code).maybeSingle();
-    return `END ${t(lang, "daily_summary", { txns: stats?.txn_count || 0, cash: stats?.total_cash || 0, vol: (stats?.total_cash || 0) + (stats?.total_redeemed || 0), red: stats?.total_redeemed || 0, earn: stats?.total_earned_by_cust || 0 })}`;
+    return END(t(lang, "daily_summary", {
+      txns: stats?.txn_count || 0, cash: stats?.total_cash || 0,
+      vol: (stats?.total_cash || 0) + (stats?.total_redeemed || 0),
+      red: stats?.total_redeemed || 0, earn: stats?.total_earned_by_cust || 0,
+    }));
   }
-  if (action === "2") {
-    const { data: inv } = await supabase.from("restock_invoices").select("*").eq("merchant_code", user.merchant_code).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
-    if (!inv) return `END No pending invoice.`;
-    const nxPayable = Math.min(usable, floorToFive(inv.invoice_amount * cfg.poolRate));
-    const cashDue = inv.invoice_amount - nxPayable;
-    if (parts.length === 3) return `CON ${t(lang, "invoice_preview" as any, { amount: inv.invoice_amount, avail: earnings.toFixed(0), pay: nxPayable, cash: cashDue }) || `Invoice: KES ${inv.invoice_amount}\nNX: ${nxPayable} | Cash: ${cashDue}\n1 Confirm\n2 Cancel`}`;
-    if (parts[3] === "1") {
-      await supabase.from("restock_invoices").update({ status: "paid", nx_paid: nxPayable, cash_due: cashDue, paid_at: new Date().toISOString() }).eq("id", inv.id);
-      const expiresAt = new Date(); expiresAt.setFullYear(expiresAt.getFullYear() + 99);
-      await supabase.from("ledger_entries").insert({ account_phone: phoneNumber, entry_type: "debit", amount: -nxPayable, reference: `SETTLE-INV-${inv.id}`, expires_at: expiresAt.toISOString() });
-      return `END ${t(lang, "invoice_settled", { used: nxPayable, ret: (earnings - nxPayable).toFixed(0), cash: cashDue, pool_inc: Math.floor(nxPayable * 0.5) })}`;
-    }
+
+  const nowIso = new Date().toISOString();
+  const { data: inv } = await supabase.from("restock_invoices").select("*")
+    .eq("merchant_code", user.merchant_code).eq("status", "accepted")
+    .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+
+  if (!inv) return END(t(lang, "no_invoice_to_settle"));
+
+  // Take-rate model (nx_project_docs #68): the invoice is NX's own fee, cash-only.
+  // The supplier is paid directly by the merchant outside NX, so there is no
+  // token/cash split here. Confirming is a self-report that the fee was paid.
+  const fee = Number(inv.invoice_amount);
+
+  if (step === 1) return CON(t(lang, "invoice_settle_confirm", { amt: fee, phone: RESTOCK_PHONE }));
+
+  if (!ctx.confirm) return CON(merchantMenuStr(user, lang));
+
+  const { data: stillAccepted } = await supabase.from("restock_invoices")
+    .select("id, expires_at").eq("id", inv.id).eq("status", "accepted").maybeSingle();
+  if (!stillAccepted || (stillAccepted.expires_at && new Date(stillAccepted.expires_at) <= new Date())) {
+    return END(t(lang, "invoice_expired"));
   }
-  return `CON ${merchantMenuStr(user, lang)}`;
+
+  // Conditional on status so a double-submit can't settle (and credit the pool) twice.
+  // The DB trigger inject_pool_on_invoice_settle credits the pool when status flips to 'settled'.
+  const { data: settled } = await supabase.from("restock_invoices")
+    .update({ status: "settled", nx_paid: 0, cash_due: fee, paid_at: new Date().toISOString() })
+    .eq("id", inv.id).eq("status", "accepted").select("id");
+  if (!settled || settled.length === 0) return END(t(lang, "invoice_expired"));
+
+  return END(t(lang, "invoice_settled", { amt: fee, pool_inc: Math.floor(Number(inv.pool_contribution ?? 0)) }));
 }
 
-async function handleRestock(phoneNumber: string, lang: string, parts: string[], user: any) {
-  if (parts.length === 2) return `CON ${t(lang, "enter_restock")}`;
-  const input = parts[2] || "";
-  if (!input) return `END Order is empty.`;
-  const parseOrder = (text: string) => text.split(/[,,]/).map(item => {
-    const bits = item.split("*"); let code = bits[0].toUpperCase().trim(); const qty = bits[1] || "1";
-    const s = SKU["en"]; if (!s[code]) { const match = Object.entries(s).find(([k, v]) => v.toLowerCase().includes(code.toLowerCase()) || k.toLowerCase().includes(code.toLowerCase())); if (match) code = match[0]; }
-    return { name: s[code] || code, qty };
-  });
-  const items = parseOrder(input);
-  const itemsStr = items.map(it => `${it.name} x${it.qty}`).join("\n");
-  if (parts.length === 3) return `CON ${t(lang, "order_review", { items: itemsStr })}`;
-  if (parts[3] === "1") {
-    await supabase.from("restock_requests").insert({ merchant_code: user.merchant_code, merchant_phone: phoneNumber, raw_input: input, items, status: "pending", source: "ussd" });
-    return `END ${t(lang, "order_sent_detail", { items: itemsStr })}`;
-  }
-  return `END Cancelled.`;
-}
-
-async function handleSettings(phoneNumber: string, lang: string, parts: string[], user: any) {
-  if (parts.length === 2) return `CON ${t(lang, "settings_menu")}`;
-  const choice = parts[2];
-  if (choice === "1") return `END Your Code: ${user.merchant_code}`;
-  if (choice === "2") {
-    if (parts.length === 3) return `CON Enter acceptance % (10-40):`;
-    const pct = parseInt(parts[3]);
-    if (isNaN(pct) || pct < 10 || pct > 40) return `END Invalid %. Must be 10-40.`;
-    await supabase.from("users").update({ acceptance_percent: pct / 100 }).eq("phone", phoneNumber);
-    return `END Acceptance set to ${pct}%.`;
-  }
-  if (choice === "3") {
+async function handleSettings(route: RouteObject, user: any): Promise<HandlerResult> {
+  const { lang, phone, ctx, screen } = route;
+  if (screen === "SETTINGS_MENU") return CON(t(lang, "settings_menu"));
+  if (screen === "SETTINGS_VIEW_CODE") return END(t(lang, "view_code", { code: user.merchant_code }));
+  if (screen === "SETTINGS_TIER") {
     const cfg = tierConfig(user);
-    return `END ${t(lang, "tier_status_detail", { tier: user.franchise_tier, pool_pct: (cfg.poolRate * 100).toFixed(0), accept_pct: (cfg.acceptCeiling * 100).toFixed(0), fee: cfg.monthlyFeeKes })}`;
+    return END(t(lang, "tier_status_detail", { tier: user.franchise_tier, pool_pct: (cfg.poolRate * 100).toFixed(0), accept_pct: (cfg.acceptCeiling * 100).toFixed(0), fee: cfg.monthlyFeeKes }));
   }
-  return `CON ${merchantMenuStr(user, lang)}`;
+  if (ctx.acceptPct === undefined) return CON(t(lang, "enter_accept_pct"));
+  const pct = parseInt(ctx.acceptPct);
+  const cfg = tierConfig(user);
+  const tierMaxPct = Math.round(cfg.acceptCeiling * 100);
+  if (isNaN(pct) || pct < 10 || pct > tierMaxPct) {
+    return END(t(lang, "invalid_accept_pct", { max: tierMaxPct }));
+  }
+  await supabase.from("users").update({ acceptance_percent: pct / 100 }).eq("phone", phone);
+  return END(t(lang, "accept_pct_set", { pct }));
 }
 
-async function handleConfirmDelivery(phoneNumber: string, lang: string, parts: string[], user: any) {
-  const { data: request } = await supabase.from("restock_requests").select("*").eq("merchant_code", user.merchant_code).in("status", ["pending", "dispatched", "approved"]).order("requested_at", { ascending: false }).limit(1).maybeSingle();
-  if (!request) return t(lang, "no_pending_delivery");
-  if (parts.length === 2) return t(lang, "confirm_delivery_prompt");
-  if (parts[2] === "1") {
+async function handleConfirmDelivery(route: RouteObject, user: any): Promise<HandlerResult> {
+  const { lang, ctx, step } = route;
+  const { data: request } = await supabase.from("restock_requests").select("*")
+    .eq("merchant_code", user.merchant_code).in("status", ["pending", "dispatched", "approved"])
+    .order("requested_at", { ascending: false }).limit(1).maybeSingle();
+  if (!request) return END(t(lang, "no_pending_delivery"));
+  if (step === 1) return CON(t(lang, "confirm_delivery_prompt"));
+  if (ctx.confirm) {
     await supabase.from("restock_requests").update({ status: "delivered", fulfilled_at: new Date().toISOString() }).eq("id", request.id);
-    return t(lang, "delivery_confirmed");
+    return END(t(lang, "delivery_confirmed"));
   }
-  return `END Cancelled.`;
+  return END(t(lang, "cancelled"));
+}
+
+function earnMultiplierForUtilization(utilization: number): number {
+  return Math.max(0, 1 - utilization * utilization);
+}
+
+async function familyPayQuote(family: any, amount: number, merchantUser: any): Promise<{ balance: number; nxRedeem: number; nxEarn: number }> {
+  const balance = await getBalance(family.parent_phone);
+  const [remainingPool, totalPool] = await Promise.all([getRemainingPool(merchantUser.merchant_code), getPool(merchantUser.merchant_code)]);
+  const utilization = totalPool > 0 ? (1 - (remainingPool / totalPool)) : 1;
+  const cfg = tierConfig(merchantUser);
+  const merchantCeiling = merchantUser.acceptance_percent != null
+    ? Math.min(Number(merchantUser.acceptance_percent), cfg.acceptCeiling)
+    : cfg.acceptCeiling;
+  const effectiveAcceptancePct = utilization >= 0.9 ? 0 : utilization >= 0.7 ? Math.min(0.10, merchantCeiling) : utilization >= 0.4 ? Math.min(0.20, merchantCeiling) : merchantCeiling;
+  const nxRedeem = floorToFive(Math.min(balance, amount * effectiveAcceptancePct, remainingPool));
+
+  // Earn preview -- mirrors computeQuote() in transactions.ts and the
+  // process_family_payment RPC's own earn calc (same smoothed utilization
+  // curve, same first-purchase 10%/5% rate, same remaining-pool cap), so
+  // this preview number matches what the RPC will actually credit.
+  let nxEarn = 0;
+  if (family.allow_earning) {
+    const { data: parentUser } = await supabase.from("users").select("is_first_purchase_used").eq("phone", family.parent_phone).maybeSingle();
+    const earnRate = parentUser?.is_first_purchase_used ? 0.05 : 0.10;
+    const earnMultiplier = earnMultiplierForUtilization(utilization);
+    nxEarn = Math.floor(Math.max(0, amount - nxRedeem) * earnRate * earnMultiplier);
+    if (nxRedeem + nxEarn > remainingPool) nxEarn = Math.floor(Math.max(0, remainingPool - nxRedeem));
+  }
+
+  return { balance, nxRedeem, nxEarn };
+}
+
+async function handleFamilyPayment(route: RouteObject, user: any): Promise<HandlerResult> {
+  const { lang, phone, ctx, screen, step } = route;
+  const familyCode = (ctx.familyCode || "").trim().toUpperCase();
+
+  if (screen === "MERCHANT_FAMILY_PAY_CODE") return CON(t(lang, "enter_family_code"));
+
+  if (screen === "MERCHANT_FAMILY_PAY_AMOUNT") {
+    const family = await getFamilyAccountByCode(familyCode);
+    if (!family) return END(t(lang, "family_pay_invalid_code"));
+    if (family.status !== "active" || !family.allow_spending) return END(t(lang, "family_pay_disabled"));
+    const pinned = await getFamilyPinnedMerchants(familyCode);
+    if (pinned.length > 0 && !pinned.includes(user.merchant_code)) return END(t(lang, "family_pay_not_pinned"));
+    return CON(t(lang, "enter_amount"));
+  }
+
+  if (screen === "MERCHANT_FAMILY_PAY_CONFIRM" && step !== 2) {
+    const amount = Number(ctx.amount);
+    if (!isValidAmount(amount)) return CON(`${t(lang, "enter_amount")}\n${t(lang, "invalid_amount")}`);
+    if (amount > FAMILY_PAYMENT_MAX_KES) return END(t(lang, "family_pay_limit_txn"));
+
+    const family = await getFamilyAccountByCode(familyCode);
+    if (!family) return END(t(lang, "family_pay_invalid_code"));
+    if (family.status !== "active" || !family.allow_spending) return END(t(lang, "family_pay_disabled"));
+    const pinned = await getFamilyPinnedMerchants(familyCode);
+    if (pinned.length > 0 && !pinned.includes(user.merchant_code)) return END(t(lang, "family_pay_not_pinned"));
+    if (family.spend_limit_per_txn != null && amount > Number(family.spend_limit_per_txn)) return END(t(lang, "family_pay_limit_txn"));
+    if (family.spend_limit_daily != null) {
+      const spentToday = await getFamilyDailySpent(familyCode);
+      if (spentToday + amount > Number(family.spend_limit_daily)) return END(t(lang, "family_pay_limit_daily"));
+    }
+
+    const { balance, nxRedeem, nxEarn } = await familyPayQuote(family, amount, user);
+    return CON(t(lang, "confirm_family_pay", { amount, shop: user.name, code: familyCode, bal: balance.toFixed(0), red: nxRedeem, cash: amount - nxRedeem, earn: nxEarn }));
+  }
+
+  if (screen === "MERCHANT_FAMILY_PAY_CONFIRM" && step === 2) {
+    if (!ctx.confirm) return END(t(lang, "payment_cancelled"));
+    const amount = Number(ctx.amount);
+    if (!isValidAmount(amount)) return END(t(lang, "invalid_amount"));
+
+    const family = await getFamilyAccountByCode(familyCode);
+    if (!family) return END(t(lang, "family_pay_invalid_code"));
+
+    const limits = await checkSecurityLimits(user.merchant_code, family.parent_phone, user.franchise_tier);
+    if (!limits.ok) return END(limits.reason!);
+
+    const { nxRedeem: previewNxRedeem } = await familyPayQuote(family, amount, user);
+
+    const { data: result, error } = await supabase.rpc("process_family_payment", {
+      p_session_id: route.session_id,
+      p_family_code: familyCode,
+      p_merchant_code: user.merchant_code,
+      p_merchant_phone: phone,
+      p_amount: amount,
+      p_client_nx_redeem: previewNxRedeem,
+    });
+
+    if (error || !result) return END(t(lang, "tx_failed"));
+
+    if (!result.ok) {
+      const reasonKey: Record<string, string> = {
+        invalid_code: "family_pay_invalid_code",
+        disabled: "family_pay_disabled",
+        not_pinned: "family_pay_not_pinned",
+        limit_txn: "family_pay_limit_txn",
+        limit_daily: "family_pay_limit_daily",
+        invalid_amount: "invalid_amount",
+        amount_ceiling: "family_pay_limit_txn",
+      };
+      return END(t(lang, reasonKey[result.reason] || "tx_failed"));
+    }
+
+    sendSms(family.parent_phone, `NX Family: KES ${amount} spent at ${user.name} (${user.merchant_code}). NX used: ${result.nx_redeemed}. Cash: KES ${result.cash_paid}. Txn ${result.transaction_code}. Reply ${result.transaction_code} ITEM*qty,ITEM*qty to log what you bought (optional).`);
+
+    return END(t(lang, "family_pay_done", { nx: result.nx_redeemed, cash: result.cash_paid, earn: result.nx_earned ?? 0 }));
+  }
+
+  return CON(t(lang, "invalid_option"));
 }
