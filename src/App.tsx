@@ -117,14 +117,8 @@ export default function App() {
         return undefined;
       }
       
-      // Remove Vercel / APP / NX Network domain suffixes to prevent matching issues
-      if (hostname.endsWith('.nxnetwork.company')) {
-        hostname = hostname.slice(0, -18);
-      } else if (hostname.endsWith('nxnetwork.company')) {
-        hostname = '';
-      } else if (hostname.endsWith('.company')) {
-        hostname = hostname.slice(0, -8);
-      } else if (hostname.endsWith('.vercel.app')) {
+      // Remove Vercel domain suffix to get the subdomain prefix for portal routing
+      if (hostname.endsWith('.vercel.app')) {
         hostname = hostname.slice(0, -11);
       } else if (hostname.endsWith('.app')) {
         hostname = hostname.slice(0, -4);
@@ -256,4 +250,3 @@ export default function App() {
     </ErrorBoundary>
   );
 }
-
