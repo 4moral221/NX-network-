@@ -212,9 +212,7 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-nx-ink text-nx-paper selection:bg-nx-amber selection:text-nx-ink font-sans">
-      {/* Noise Overlay */}
-      <div className="fixed inset-0 pointer-events-none z-[9999] opacity-[0.04]" 
-           style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' /%3E%3C/svg%3E")` }} />
+      
 
       {/* Navigation */}
       <nav className={cn(
@@ -337,7 +335,7 @@ export default function LandingPage() {
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }}
           className="font-display text-[clamp(38px,6vw,84px)] leading-[0.98] tracking-tight text-nx-paper mb-6 uppercase max-w-4xl"
         >
-          ONE NETWORK<br/>FOR DUKA DEMAND,<br/><span className="text-nx-amber italic">RESTOCK &amp; REWARDS.</span>
+          One network for duka demand,<br/><span className="italic text-nx-amber font-serif">restock &amp; rewards.</span>
         </motion.h1>
         
         <motion.p 
@@ -440,7 +438,7 @@ export default function LandingPage() {
             <div className="w-8 h-[1px] bg-nx-amber" /> OUR NORTH STAR <div className="w-8 h-[1px] bg-nx-amber" />
           </div>
           <h2 className="font-display text-[clamp(44px,7vw,96px)] leading-[0.95] tracking-tight text-nx-paper uppercase font-black">
-            LOYALTY<br/>FOR EVERY<br/><span className="text-nx-amber italic">DUKA.</span>
+            Loyalty for every<br/><span className="italic text-nx-amber font-serif">duka.</span>
           </h2>
           <div className="w-16 h-[1px] bg-nx-border mx-auto" />
           <p className="font-serif text-[clamp(18px,2.5vw,26px)] text-[#b5b3aa]/90 max-w-3xl mx-auto leading-relaxed italic">
@@ -589,7 +587,7 @@ export default function LandingPage() {
             <div className="w-8 h-[1px] bg-nx-amber" /> How It Works
           </div>
           <h2 className="font-display text-[clamp(40px,6vw,80px)] leading-none tracking-tight text-nx-paper mb-16">
-            THREE STEPS.<br/>ZERO DATA.
+            Three steps.<br/><span className="italic text-nx-amber font-serif">Zero data.</span>
           </h2>
           
           <div className="grid md:grid-cols-3 gap-0.5 bg-nx-border">
@@ -909,7 +907,7 @@ export default function LandingPage() {
           <div className="w-8 h-[1px] bg-nx-amber" /> Registration
         </div>
         <h2 className="font-display text-[clamp(40px,6vw,80px)] leading-none tracking-tight text-nx-paper mb-12">
-          DIAL IN.<br/>DONE.
+          Dial in.<br/><span className="italic text-nx-amber font-serif">Done.</span>
         </h2>
 
         {/* Role Toggle Selector */}
@@ -1009,7 +1007,7 @@ export default function LandingPage() {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-6 mb-16">
           <div>
             <h2 className="font-display text-[clamp(40px,6vw,80px)] leading-none tracking-tight text-nx-paper">
-              REAL PEOPLE.<br/>REAL IMPACT.
+              Real people.<br/><span className="italic text-nx-amber font-serif">Real impact.</span>
             </h2>
             <p className="text-sm text-nx-muted mt-4 max-w-xl">
               Meet the merchants and customers using the NX USSD interface and PWA platform to cut supply chain costs and earn direct rewards.
@@ -2642,57 +2640,7 @@ export default function LandingPage() {
         )}
       </AnimatePresence>
 
-      {/* Sticky Bottom USSD Banner */}
-      <AnimatePresence>
-        {!isStickyBannerDismissed && (
-          <motion.div 
-            initial={{ y: 100, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 100, opacity: 0 }}
-            transition={shouldReduceMotion ? { duration: 0 } : { type: 'spring', damping: 25, stiffness: 350 }}
-            className="fixed bottom-4 left-4 right-4 md:left-auto md:right-4 md:max-w-md z-[550] bg-[#1a1916] border border-nx-amber/40 shadow-[0_4px_30px_rgba(0,0,0,0.5)] p-4 rounded-xl flex flex-col md:flex-row items-center justify-between gap-4 backdrop-blur-md"
-            id="ussd-sticky-banner"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-nx-amber/15 text-nx-amber rounded-lg shrink-0">
-                <Smartphone className="w-5 h-5" />
-              </div>
-              <div className="text-left">
-                <div className="text-[10px] uppercase tracking-widest text-nx-amber font-bold mb-0.5">Live Demand Network</div>
-                <div className="text-xs text-[#b5b3aa] font-medium leading-tight">Dial <strong className="text-nx-amber font-mono font-bold">*384*6180#</strong> to join the NX network now. Zero internet balance required.</div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 w-full md:w-auto shrink-0 justify-end">
-              <button 
-                onClick={() => {
-                  setShowUssd(true);
-                  try {
-                    localStorage.setItem('nx_ussd_banner_dismissed', 'true');
-                  } catch (e) {}
-                  setIsStickyBannerDismissed(true);
-                }}
-                className="px-3 py-1.5 bg-nx-amber hover:bg-nx-amber/90 text-nx-ink font-display text-[9px] font-bold uppercase tracking-widest transition-all cursor-pointer rounded"
-                id="banner-dial-now"
-              >
-                Dial Now
-              </button>
-              <button 
-                onClick={() => {
-                  try {
-                    localStorage.setItem('nx_ussd_banner_dismissed', 'true');
-                  } catch (e) {}
-                  setIsStickyBannerDismissed(true);
-                }}
-                className="p-1 text-nx-muted hover:text-nx-paper transition-colors cursor-pointer"
-                aria-label="Dismiss USSD banner"
-                id="banner-dismiss"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Sticky banner removed for clean UI */}
 
       <DeveloperAuthModal
         isOpen={showDevAuthModal}
