@@ -2,44 +2,17 @@
 @import "tailwindcss";
 
 :root {
-  /* Warm editorial ivory/clay theme inspired by Anthropic Claude */
-  --nx-ink: #141311;        /* Deep warm charcoal/espresso */
-  --nx-paper: #FAF8F5;      /* Warm ivory / cream paper */
-  --nx-amber: #D97706;      /* Rich terracotta / warm amber */
-  --nx-ember: #C2410C;      /* Deep rust / ember accent */
-  --nx-green: #059669;      /* Forest sage green */
-  --nx-muted: #78756E;      /* Balanced stone text */
-  --nx-border: #E8E5DF;     /* Crisp warm clay border */
-  --nx-card: #FFFFFF;       /* Clean paper white card surface */
-  --nx-card2: #F4F1EB;      /* Subtle tinted cream container */
-  --nx-bg-grid: rgba(20, 19, 17, 0.03);
-}
-
-html:not(.light) {
-  /* Dark mode: warm obsidian & antique bronze (never neon cyber) */
-  --nx-ink: #161513;        /* Obsidian brown/charcoal */
-  --nx-paper: #EDE8DE;      /* Warm parchment text */
-  --nx-amber: #E28D38;      /* Warm bronze/amber highlight */
-  --nx-ember: #E05D44;      /* Terracotta red */
-  --nx-green: #10B981;      /* Balanced emerald */
-  --nx-muted: #9C978D;      /* Warm gray secondary */
-  --nx-border: #2D2A26;     /* Muted warm dark border */
-  --nx-card: #1E1C19;       /* Grounded dark card */
-  --nx-card2: #252320;      /* Elevated dark panel */
-  --nx-bg-grid: rgba(237, 232, 222, 0.02);
-}
-
-html.light {
-  --nx-ink: #141311;
-  --nx-paper: #FAF8F5;
-  --nx-amber: #D97706;
-  --nx-ember: #C2410C;
-  --nx-green: #059669;
-  --nx-muted: #78756E;
-  --nx-border: #E8E5DF;
-  --nx-card: #FFFFFF;
-  --nx-card2: #F4F1EB;
-  --nx-bg-grid: rgba(20, 19, 17, 0.03);
+  /* Warm dark obsidian aesthetic - calm, comfortable, easy on the eyes */
+  --nx-ink: #111110;        /* Deep warm obsidian charcoal background */
+  --nx-paper: #eceae2;      /* Off-white warm paper/bone text */
+  --nx-amber: #ffb547;      /* Warm golden amber accent */
+  --nx-ember: #ff5c6c;      /* Soft warm coral */
+  --nx-green: #10b981;      /* Crisp mint green */
+  --nx-muted: #b5b3aa;      /* Gentle slate gray secondary text */
+  --nx-border: #2b2b28;     /* Warm dark border */
+  --nx-card: #181817;       /* Soft dark card body */
+  --nx-card2: #20201f;      /* Elevated panel */
+  --nx-bg-grid: rgba(255, 181, 71, 0.012);
 }
 
 @theme {
@@ -69,8 +42,8 @@ html.light {
     overflow-x: hidden;
   }
   body {
-    background-color: var(--nx-paper);
-    color: var(--nx-ink);
+    background-color: var(--nx-ink);
+    color: var(--nx-paper);
     font-family: var(--font-sans);
     letter-spacing: -0.01em;
     -webkit-font-smoothing: antialiased;
@@ -78,20 +51,19 @@ html.light {
   }
 }
 
-/* Claude editorial button styling */
 .nx-btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   padding: 0.75rem 1.5rem;
-  background-color: var(--nx-ink);
-  color: var(--nx-paper);
-  font-weight: 500;
+  background-color: var(--nx-amber);
+  color: #111110;
+  font-weight: 600;
   font-size: 0.875rem;
   border-radius: 9999px;
   transition: all 0.2s ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .nx-btn-primary:hover {
@@ -106,7 +78,7 @@ html.light {
   gap: 0.5rem;
   padding: 0.75rem 1.5rem;
   background-color: transparent;
-  color: var(--nx-ink);
+  color: var(--nx-paper);
   font-weight: 500;
   font-size: 0.875rem;
   border: 1px solid var(--nx-border);
@@ -116,22 +88,21 @@ html.light {
 
 .nx-btn-outline:hover {
   background-color: var(--nx-card2);
-  border-color: var(--nx-muted);
+  border-color: var(--nx-amber);
+  color: var(--nx-amber);
 }
 
 .nx-card {
   background-color: var(--nx-card);
   border: 1px solid var(--nx-border);
   border-radius: 1rem;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
-/* Browser resets */
 body {
   -webkit-tap-highlight-color: transparent;
 }
 
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(120, 117, 110, 0.2) transparent;
+  scrollbar-color: rgba(181, 179, 170, 0.2) transparent;
 }
