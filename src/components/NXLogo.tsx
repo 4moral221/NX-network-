@@ -2,13 +2,13 @@ import React from 'react';
 
 export default function NXLogo({ title, className = "", size = "md" }: { title?: string, className?: string, size?: "sm" | "md" | "lg" }) {
   const textSizes = {
-    sm: "text-xl",
-    md: "text-2xl",
-    lg: "text-3xl sm:text-4xl"
+    sm: "text-lg font-semibold",
+    md: "text-xl font-bold",
+    lg: "text-2xl font-bold"
   };
 
   const titleSizeClasses = {
-    sm: "text-[10px]",
+    sm: "text-xs",
     md: "text-xs",
     lg: "text-sm"
   };
@@ -16,11 +16,11 @@ export default function NXLogo({ title, className = "", size = "md" }: { title?:
   return (
     <div className={`flex items-center gap-2 group ${className}`}>
       <div className="flex items-baseline gap-2">
-        <span className={`font-display font-black tracking-[0.15em] text-[#e8a020] transition-colors duration-300 group-hover:text-white ${textSizes[size]}`}>
+        <span className={`tracking-tight text-nx-ink ${textSizes[size]}`}>
           NX
         </span>
         {title && (
-          <span className={`font-mono uppercase tracking-widest text-white/40 font-medium ${titleSizeClasses[size]}`}>
+          <span className={`tracking-normal text-nx-muted font-normal ${titleSizeClasses[size]}`}>
             {title}
           </span>
         )}
@@ -28,4 +28,3 @@ export default function NXLogo({ title, className = "", size = "md" }: { title?:
     </div>
   );
 }
-
