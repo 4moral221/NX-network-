@@ -224,13 +224,7 @@ export default function LandingPage() {
         </Link>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowBrandPortalChoice(true)}
-            className="hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-nx-amber/10 border border-nx-amber/30 text-nx-amber hover:bg-nx-amber hover:text-nx-ink font-mono text-xs font-semibold tracking-wider transition-all cursor-pointer"
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>Sign In</span>
-          </button>
+          
           <button onClick={() => setIsMenuOpen(!isMenuOpen)} className="p-2 border border-nx-border hover:border-nx-amber transition-colors cursor-pointer bg-transparent rounded-xl" aria-label="Toggle Menu">
             {isMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
