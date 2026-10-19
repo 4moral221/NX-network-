@@ -123,16 +123,16 @@ export default function App() {
       const parts = hostname.split('.');
       const sub = parts.length > 1 ? parts[0] : hostname;
 
-      if (sub === 'admin' || sub.startsWith('admin-')) {
+      if (sub === 'admin' || sub.includes('admin')) {
         return 'admin';
       }
-      if (sub === 'pwa' || sub.startsWith('pwa-')) {
+      if (sub === 'pwa' || sub.includes('pwa')) {
         return 'pwa';
       }
-      if (sub === 'partners' || sub.startsWith('partners-')) {
+      if (sub === 'partners' || sub.includes('partners')) {
         return 'partners';
       }
-      if (sub === 'fmcg' || sub === 'fmcgs' || sub.startsWith('fmcg-') || sub.startsWith('fmcgs-')) {
+      if (sub.includes('fmcg')) {
         return 'fmcg';
       }
       if (sub === 'merchant' || sub === 'hub' || sub.startsWith('merchant-') || sub.startsWith('hub-')) {
@@ -150,6 +150,9 @@ export default function App() {
 
   // Common universal routes accessible from any portal or subdomain
   const commonRoutes = (
+    <>
+      <Route path="/pwa/*" element={<Navigate to="/app" replace />} />
+      <Route path="/pwa" element={<Navigate to="/app" replace />} />
     <>
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
