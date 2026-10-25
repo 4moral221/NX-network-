@@ -439,3 +439,15 @@ verify_jwt = false
 
 [functions.staff-auth-service]
 verify_jwt = false
+
+[functions.auth-service]
+enabled = true
+verify_jwt = false
+
+[functions.approve-merchant-en]
+enabled = true
+verify_jwt = false
+
+[functions.nx-mpesa-callback]
+enabled = true
+verify_jwt = false
