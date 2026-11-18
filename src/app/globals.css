@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background-color: #FFFBF0;
+  color: #0A0A0A;
+}
+
+/* Anthropic-style font utility classes */
+.font-display {
+  font-family: var(--font-instrument-serif), 'Georgia', serif;
+}
+
+.font-ui {
+  font-family: var(--font-inter), system-ui, sans-serif;
+}

@@ -1,0 +1,270 @@
+import { createClient } from '@/lib/supabase/server'
+import PageHeader from '@/components/PageHeader'
+import Badge from '@/components/Badge'
+import Link from 'next/link'
+
+function formatKES(amount: number) {
+  return `KES ${amount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleString('en-KE', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function maskPhone(phone: string) {
+  if (!phone) return '—'
+  return `...${phone.slice(-6)}`
+}
+
+interface PageProps {
+  params: { phone: string }
+}
+
+export default async function CustomerDetailPage({ params }: PageProps) {
+  const supabase = createClient()
+  const phone = decodeURIComponent(params.phone)
+
+  const [
+    { data: userRecord },
+    { data: ledgerEntries },
+    { data: transactions },
+    { data: recoveryRequests },
+  ] = await Promise.all([
+    supabase
+      .from('users')
+      .select('*')
+      .eq('phone', phone)
+      .maybeSingle(),
+
+    supabase
+      .from('ledger_entries')
+      .select('id, entry_type, amount, source, reference, expires_at, created_at')
+      .eq('customer_phone', phone)
+      .order('created_at', { ascending: false })
+      .limit(20),
+
+    supabase
+      .from('transactions')
+      .select(
+        'transaction_code, merchant_code, amount, nx_earned, nx_redeemed, status, created_at'
+      )
+      .eq('customer_phone', phone)
+      .order('created_at', { ascending: false })
+      .limit(10),
+
+    supabase
+      .from('nx_recovery_requests')
+      .select('id, status, reason, created_at, resolved_at')
+      .eq('customer_phone', phone)
+      .order('created_at', { ascending: false }),
+  ])
+
+  // Try to fetch NX balance via RPC
+  let nxBalance: number | null = null
+  const { data: balData } = await supabase.rpc('get_nx_balance', {
+    p_phone: phone,
+  })
+  if (balData !== null && balData !== undefined) nxBalance = balData
+
+  return (
+    <div>
+      <div className="mb-6">
+        <Link
+          href="/dashboard/customers"
+          className="text-xs text-muted hover:text-ink inline-flex items-center gap-1 mb-3"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path d="M8 2L4 6l4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          Back to Customers
+        </Link>
+        <PageHeader
+          title={`Customer ${maskPhone(phone)}`}
+          subtitle={phone}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+        {/* Customer info */}
+        <div className="bg-white rounded-lg border border-border shadow-sm p-6">
+          <h2 className="text-lg font-semibold text-ink mb-4">Profile</h2>
+          {userRecord ? (
+            <dl className="space-y-3 text-sm">
+              <div>
+                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Name</dt>
+                <dd className="text-ink font-medium">{userRecord.full_name ?? '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Phone</dt>
+                <dd className="text-ink">{userRecord.phone ?? '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Status</dt>
+                <dd><Badge status={userRecord.status ?? 'inactive'} /></dd>
+              </div>
+              <div>
+                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Member Since</dt>
+                <dd className="text-muted">
+                  {userRecord.created_at
+                    ? new Date(userRecord.created_at).toLocaleDateString('en-KE', {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      })
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="text-sm text-muted">No registered user record for this phone number.</p>
+          )}
+        </div>
+
+        {/* NX Balance */}
+        <div className="bg-white rounded-lg border border-border shadow-sm p-6">
+          <h2 className="text-lg font-semibold text-ink mb-4">NX Balance</h2>
+          {nxBalance !== null ? (
+            <div>
+              <p
+                className="text-4xl font-bold text-brand"
+                style={{ fontFamily: 'var(--font-instrument-serif), Georgia, serif' }}
+              >
+                {nxBalance.toLocaleString()}
+              </p>
+              <p className="text-sm text-muted mt-1">NX tokens</p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Balance unavailable</p>
+          )}
+        </div>
+
+        {/* Recovery requests */}
+        <div className="bg-white rounded-lg border border-border shadow-sm p-6">
+          <h2 className="text-lg font-semibold text-ink mb-4">Recovery Requests</h2>
+          {(recoveryRequests ?? []).length === 0 ? (
+            <p className="text-sm text-muted">No recovery requests</p>
+          ) : (
+            <div className="space-y-3">
+              {(recoveryRequests ?? []).map((r) => (
+                <div
+                  key={r.id}
+                  className="text-sm border border-border rounded-md p-3"
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <Badge status={r.status} />
+                    <span className="text-xs text-muted">{formatTime(r.created_at)}</span>
+                  </div>
+                  {r.reason && (
+                    <p className="text-xs text-muted mt-1">{r.reason}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Ledger entries */}
+      <div className="bg-white rounded-lg border border-border shadow-sm p-6 mb-6">
+        <h2 className="text-lg font-semibold text-ink mb-4">Ledger Entries</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-cream border-b border-border text-left">
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">ID</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Type</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Amount</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Source</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Reference</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Expires</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {(ledgerEntries ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted">
+                    No ledger entries found
+                  </td>
+                </tr>
+              ) : (
+                (ledgerEntries ?? []).map((entry) => (
+                  <tr key={entry.id} className="hover:bg-cream/50">
+                    <td className="px-4 py-3 font-mono text-xs text-muted">
+                      {String(entry.id).slice(0, 8)}…
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge status={entry.entry_type} />
+                    </td>
+                    <td className="px-4 py-3 font-medium text-ink">
+                      {(entry.amount ?? 0).toLocaleString()} NX
+                    </td>
+                    <td className="px-4 py-3 text-muted capitalize">
+                      {entry.source ?? '—'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-muted">
+                      {entry.reference ?? '—'}
+                    </td>
+                    <td className="px-4 py-3 text-muted text-xs">
+                      {entry.expires_at ? formatTime(entry.expires_at) : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-muted text-xs">
+                      {formatTime(entry.created_at)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Transaction history */}
+      <div className="bg-white rounded-lg border border-border shadow-sm p-6">
+        <h2 className="text-lg font-semibold text-ink mb-4">Transaction History</h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-cream border-b border-border text-left">
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Code</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Merchant</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Amount</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">NX Earned</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">NX Redeemed</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Status</th>
+                <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wide">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {(transactions ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted">
+                    No transactions found
+                  </td>
+                </tr>
+              ) : (
+                (transactions ?? []).map((txn) => (
+                  <tr key={txn.transaction_code} className="hover:bg-cream/50">
+                    <td className="px-4 py-3 font-mono text-xs">{txn.transaction_code}</td>
+                    <td className="px-4 py-3 text-ink font-medium">{txn.merchant_code}</td>
+                    <td className="px-4 py-3">{formatKES(txn.amount ?? 0)}</td>
+                    <td className="px-4 py-3 text-muted">{(txn.nx_earned ?? 0).toLocaleString()}</td>
+                    <td className="px-4 py-3 text-muted">{(txn.nx_redeemed ?? 0).toLocaleString()}</td>
+                    <td className="px-4 py-3"><Badge status={txn.status} /></td>
+                    <td className="px-4 py-3 text-muted text-xs">{formatTime(txn.created_at)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  )
+}
