@@ -1,21 +1,45 @@
 import { createClient } from '@/lib/supabase/server'
 import PageHeader from '@/components/PageHeader'
-import CustomersTable from '@/components/CustomersTable'
+import CustomersManager, {
+  type CustomerAggregated,
+  type TransactionItem,
+  type CustomerConsentItem,
+} from '@/components/CustomersManager'
+
+export const dynamic = 'force-dynamic'
 
 export default async function CustomersPage() {
   const supabase = createClient()
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
 
-  const { data: rawRows, error } = await supabase
-    .from('transactions')
-    .select('customer_phone, amount, created_at')
-    .gte('created_at', thirtyDaysAgo.toISOString())
-    .order('created_at', { ascending: false })
+  const [
+    { data: rawRows, error: txErr },
+    { data: allTxns, error: allTxErr },
+    { data: rawConsents, error: consentsErr },
+  ] = await Promise.all([
+    supabase
+      .from('transactions')
+      .select('customer_phone, amount, created_at')
+      .gte('created_at', thirtyDaysAgo.toISOString())
+      .order('created_at', { ascending: false }),
 
-  if (error) {
-    console.error('Error fetching customers:', error)
-  }
+    supabase
+      .from('transactions')
+      .select('transaction_code, customer_phone, merchant_code, amount, status, created_at')
+      .order('created_at', { ascending: false })
+      .limit(200),
+
+    supabase
+      .from('user_consents')
+      .select('id, user_phone, consent_type, version, channel, consented_at, revoked_at')
+      .order('consented_at', { ascending: false })
+      .limit(50),
+  ])
+
+  if (txErr) console.error('Error fetching customers transactions:', txErr)
+  if (allTxErr) console.error('Error fetching transaction queue:', allTxErr)
+  if (consentsErr) console.error('Error fetching customer consents:', consentsErr)
 
   // Aggregate per phone
   const map = new Map<
@@ -43,20 +67,25 @@ export default async function CustomersPage() {
     }
   }
 
-  const customers = Array.from(map.values()).sort(
+  const customers: CustomerAggregated[] = Array.from(map.values()).sort(
     (a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime()
   )
 
+  const transactions: TransactionItem[] = (allTxns as TransactionItem[]) ?? []
+  const consents: CustomerConsentItem[] = (rawConsents as CustomerConsentItem[]) ?? []
+
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
         title="Customers"
-        subtitle="Active customers in the last 30 days"
+        subtitle="Customer transaction activity, status queues (including expired & pending), and consent records"
       />
 
-      <div className="bg-white rounded-lg border border-border shadow-sm p-6">
-        <CustomersTable customers={customers} />
-      </div>
+      <CustomersManager
+        customers={customers}
+        transactions={transactions}
+        consents={consents}
+      />
     </div>
   )
 }

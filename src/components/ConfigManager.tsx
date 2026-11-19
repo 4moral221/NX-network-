@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useTransition } from 'react'
+import { updateConfigParameter } from '@/app/dashboard/actions'
 
 export interface ConfigItem {
   key: string
@@ -11,8 +12,18 @@ export interface ConfigItem {
   updated_by: string | null
 }
 
+export interface AuditLogItem {
+  id: number
+  agent_email: string
+  action: string
+  target_id: string
+  details?: Record<string, unknown> | null
+  created_at: string
+}
+
 interface ConfigManagerProps {
   initialConfigs: ConfigItem[]
+  auditLogs?: AuditLogItem[]
 }
 
 const CATEGORY_META: Record<
@@ -61,35 +72,46 @@ function formatRelativeTime(iso: string | null) {
   }
 }
 
-export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
+export default function ConfigManager({
+  initialConfigs,
+  auditLogs = [],
+}: ConfigManagerProps) {
+  const [configs, setConfigs] = useState<ConfigItem[]>(initialConfigs)
   const [activeCategory, setActiveCategory] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
 
+  // Edit Modal State
+  const [editingItem, setEditingItem] = useState<ConfigItem | null>(null)
+  const [editValueStr, setEditValueStr] = useState<string>('')
+  const [editError, setEditError] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+
   // Distinct categories
   const categories = useMemo(() => {
     const set = new Set<string>()
-    initialConfigs.forEach((c) => {
+    configs.forEach((c) => {
       if (c.category) set.add(c.category)
     })
     return Array.from(set)
-  }, [initialConfigs])
+  }, [configs])
 
   // Category counts
   const countsByCategory = useMemo(() => {
-    const counts: Record<string, number> = { all: initialConfigs.length }
-    initialConfigs.forEach((c) => {
+    const counts: Record<string, number> = { all: configs.length }
+    configs.forEach((c) => {
       const cat = c.category || 'other'
       counts[cat] = (counts[cat] || 0) + 1
     })
     return counts
-  }, [initialConfigs])
+  }, [configs])
 
   // Filtered configs
   const filteredConfigs = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-    return initialConfigs.filter((item) => {
+    return configs.filter((item) => {
       const matchesCat = activeCategory === 'all' || item.category === activeCategory
       if (!matchesCat) return false
       if (!query) return true
@@ -102,7 +124,7 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
         valStr.toLowerCase().includes(query)
       )
     })
-  }, [initialConfigs, activeCategory, searchQuery])
+  }, [configs, activeCategory, searchQuery])
 
   function handleCopy(key: string, value: unknown) {
     const text = typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
@@ -113,6 +135,69 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
 
   function toggleExpand(key: string) {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  function openEditModal(item: ConfigItem) {
+    setEditingItem(item)
+    setEditError(null)
+    if (typeof item.value === 'object' && item.value !== null) {
+      setEditValueStr(JSON.stringify(item.value, null, 2))
+    } else {
+      setEditValueStr(String(item.value))
+    }
+  }
+
+  function handleSaveEdit() {
+    if (!editingItem) return
+    setEditError(null)
+
+    let parsedNewValue: unknown = editValueStr
+    const origType = typeof editingItem.value
+
+    if (origType === 'boolean') {
+      parsedNewValue = editValueStr === 'true'
+    } else if (origType === 'number') {
+      const num = Number(editValueStr)
+      if (isNaN(num)) {
+        setEditError('Please enter a valid numeric value.')
+        return
+      }
+      parsedNewValue = num
+    } else if (origType === 'object' && editingItem.value !== null) {
+      try {
+        parsedNewValue = JSON.parse(editValueStr)
+      } catch (err) {
+        setEditError('Invalid JSON format: ' + (err as Error).message)
+        return
+      }
+    }
+
+    startTransition(async () => {
+      const res = await updateConfigParameter(
+        editingItem.key,
+        parsedNewValue,
+        editingItem.value
+      )
+
+      if (res.success) {
+        setConfigs((prev) =>
+          prev.map((c) =>
+            c.key === editingItem.key
+              ? {
+                  ...c,
+                  value: parsedNewValue,
+                  updated_at: new Date().toISOString(),
+                }
+              : c
+          )
+        )
+        setActionSuccess(`✓ Updated ${editingItem.key} successfully! Logged to audit trail.`)
+        setEditingItem(null)
+        setTimeout(() => setActionSuccess(null), 5000)
+      } else {
+        setEditError(res.error || 'Failed to update configuration parameter.')
+      }
+    })
   }
 
   // Render smart value representation
@@ -168,7 +253,6 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
 
       return (
         <div className="w-full space-y-2">
-          {/* Quick chip preview for objects with simple primitives */}
           <div className="flex flex-wrap gap-1.5 max-w-xl">
             {entries.slice(0, 4).map(([k, v]) => (
               <span
@@ -224,6 +308,16 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
 
   return (
     <div className="space-y-6">
+      {/* Toast Notification */}
+      {actionSuccess && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-medium flex items-center justify-between">
+          <span>{actionSuccess}</span>
+          <button onClick={() => setActionSuccess(null)} className="text-muted hover:text-ink">
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Metrics Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-lg border border-border shadow-sm p-5 border-l-4 border-l-brand">
@@ -234,7 +328,7 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
             className="text-3xl font-bold text-ink"
             style={{ fontFamily: 'var(--font-instrument-serif), Georgia, serif' }}
           >
-            {initialConfigs.length}
+            {configs.length}
           </p>
           <p className="text-xs text-muted mt-1">Live in Supabase</p>
         </div>
@@ -403,8 +497,16 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
                         {copiedKey === item.key ? (
                           <span className="text-emerald-600 font-medium">✓ Copied!</span>
                         ) : (
-                          <span>Copy Value</span>
+                          <span>Copy</span>
                         )}
+                      </button>
+
+                      {/* EDIT ACTION BUTTON */}
+                      <button
+                        onClick={() => openEditModal(item)}
+                        className="text-xs text-brand hover:text-brand-hover font-semibold flex items-center gap-1 border border-brand/30 px-2 py-0.5 rounded bg-amber-50/60 hover:bg-amber-100/70 transition"
+                      >
+                        ✎ Edit Value
                       </button>
                     </div>
 
@@ -420,7 +522,7 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
                     </div>
                   </div>
 
-                  {/* Right Column: Interactive Value Presentation */}
+                  {/* Right Column: Value Representation */}
                   <div className="lg:max-w-md w-full shrink-0 flex flex-col items-start lg:items-end justify-center">
                     {renderValue(item)}
                   </div>
@@ -431,22 +533,139 @@ export default function ConfigManager({ initialConfigs }: ConfigManagerProps) {
         )}
       </div>
 
-      {/* Safety & Governance Notice */}
-      <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-5 flex items-start gap-4">
-        <span className="text-2xl">🛡️</span>
-        <div className="space-y-1">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-900">
-            Governance & Mutation Policy
-          </h4>
-          <p className="text-xs text-amber-800 leading-relaxed">
-            All updates to live network configurations must undergo two-party validation via the{' '}
-            <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-amber-300">
-              nx_config_pending
-            </code>{' '}
-            staging workflow before applying to core operations, USSD sessions, or ledger settlements.
-          </p>
+      {/* RECENT AUDIT TRAIL LOGS (UNCLUTTERED) */}
+      {auditLogs.length > 0 && (
+        <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
+          <div className="px-6 py-4 bg-gray-50/70 border-b border-border flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-ink">
+                Audit Trail — Recent Config Changes ({auditLogs.length})
+              </span>
+            </div>
+            <span className="text-xs text-muted font-mono">public.ops_audit_logs</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-gray-50/40 border-b border-border text-left">
+                  <th className="px-4 py-2.5 font-medium text-muted uppercase">Operator</th>
+                  <th className="px-4 py-2.5 font-medium text-muted uppercase">Action</th>
+                  <th className="px-4 py-2.5 font-medium text-muted uppercase">Parameter</th>
+                  <th className="px-4 py-2.5 font-medium text-muted uppercase">Change Details</th>
+                  <th className="px-4 py-2.5 font-medium text-muted uppercase text-right">Timestamp</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {auditLogs.slice(0, 10).map((log) => (
+                  <tr key={log.id} className="hover:bg-gray-50/50">
+                    <td className="px-4 py-2.5 font-mono text-muted">{log.agent_email}</td>
+                    <td className="px-4 py-2.5 font-semibold text-ink">{log.action}</td>
+                    <td className="px-4 py-2.5 font-mono text-brand font-bold">{log.target_id}</td>
+                    <td className="px-4 py-2.5 font-mono text-muted max-w-xs truncate">
+                      {log.details ? JSON.stringify(log.details) : '—'}
+                    </td>
+                    <td className="px-4 py-2.5 text-muted text-right">
+                      {new Date(log.created_at).toLocaleString('en-KE')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* EDIT PARAMETER MODAL */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-border shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-ink text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">Edit Configuration Parameter</h3>
+                <p className="text-xs font-mono text-amber-300 mt-0.5">{editingItem.key}</p>
+              </div>
+              <button
+                onClick={() => setEditingItem(null)}
+                className="text-white/60 hover:text-white text-base"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-4">
+              {editingItem.description && (
+                <p className="text-xs text-muted leading-relaxed">
+                  {editingItem.description}
+                </p>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5">
+                  Value ({typeof editingItem.value})
+                </label>
+
+                {typeof editingItem.value === 'boolean' ? (
+                  <select
+                    value={editValueStr}
+                    onChange={(e) => setEditValueStr(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-brand font-mono"
+                  >
+                    <option value="true">true (Enabled)</option>
+                    <option value="false">false (Disabled)</option>
+                  </select>
+                ) : typeof editingItem.value === 'object' && editingItem.value !== null ? (
+                  <textarea
+                    rows={8}
+                    value={editValueStr}
+                    onChange={(e) => setEditValueStr(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono border border-border rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand"
+                  />
+                ) : (
+                  <input
+                    type={typeof editingItem.value === 'number' ? 'number' : 'text'}
+                    step="any"
+                    value={editValueStr}
+                    onChange={(e) => setEditValueStr(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-brand font-mono"
+                  />
+                )}
+              </div>
+
+              {editError && (
+                <p className="p-2.5 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs">
+                  {editError}
+                </p>
+              )}
+
+              <p className="text-[11px] text-muted">
+                🛡️ This update will immediately be audited in <code className="font-mono text-ink">ops_audit_logs</code> with your operator credentials.
+              </p>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="px-6 py-3 bg-gray-50 border-t border-border flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="px-4 py-2 text-xs font-medium text-muted hover:text-ink rounded-lg transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                disabled={isPending}
+                className="px-4 py-2 text-xs font-semibold bg-brand hover:bg-brand-hover text-ink rounded-lg shadow-sm transition disabled:opacity-50"
+              >
+                {isPending ? 'Saving...' : 'Save & Record Audit'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
