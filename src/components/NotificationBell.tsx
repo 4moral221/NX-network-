@@ -46,7 +46,7 @@ export default function NotificationBell() {
   const fetchNotifications = useCallback(async () => {
     const { data, error } = await supabase
       .from('ops_notifications')
-      .select('*')
+      .select('id, type, title, body, metadata, is_read, created_at')
       .order('created_at', { ascending: false })
       .limit(50)
 

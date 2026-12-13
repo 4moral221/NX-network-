@@ -1,10 +1,12 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import PageHeader from '@/components/PageHeader'
 import ConfigManager, { type ConfigItem, type AuditLogItem } from '@/components/ConfigManager'
 
 export const dynamic = 'force-dynamic'
 
 export default async function ConfigPage() {
+  await requireStaff()
   const supabase = createClient()
 
   const [
@@ -18,7 +20,7 @@ export default async function ConfigPage() {
 
     supabase
       .from('ops_audit_logs')
-      .select('id, agent_email, action, target_id, details, created_at')
+      .select('id, agent_staff_id, action, target_id, details, created_at')
       .order('created_at', { ascending: false })
       .limit(20),
   ])

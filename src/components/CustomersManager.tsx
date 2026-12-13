@@ -5,7 +5,7 @@ import Link from 'next/link'
 import Badge from '@/components/Badge'
 
 export interface CustomerAggregated {
-  customer_phone: string
+  customer_id: string
   last_seen: string
   total_transactions: number
   total_spent: number
@@ -14,7 +14,7 @@ export interface CustomerAggregated {
 export interface TransactionItem {
   id?: number | string
   transaction_code: string
-  customer_phone: string
+  customer_id: string | null
   merchant_code?: string
   amount: number
   nx_earned?: number
@@ -25,7 +25,7 @@ export interface TransactionItem {
 
 export interface CustomerConsentItem {
   id: number
-  user_phone: string
+  user_id: string | null
   consent_type: string
   version?: string
   channel?: string
@@ -41,6 +41,11 @@ interface CustomersManagerProps {
 
 function formatKES(amount: number) {
   return `KES ${amount.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+// Identity is a UUID; show a short reference, never a full personal identifier.
+function shortId(id: string | null) {
+  return id ? `${id.slice(0, 8)}…` : '—'
 }
 
 export default function CustomersManager({
@@ -62,7 +67,7 @@ export default function CustomersManager({
   const filteredCustomers = customers.filter((c) => {
     const q = search.toLowerCase().trim()
     if (!q) return true
-    return c.customer_phone.toLowerCase().includes(q)
+    return c.customer_id.toLowerCase().includes(q)
   })
 
   // Filter transactions
@@ -71,7 +76,7 @@ export default function CustomersManager({
     const matchesQuery =
       !q ||
       t.transaction_code?.toLowerCase().includes(q) ||
-      t.customer_phone?.toLowerCase().includes(q) ||
+      t.customer_id?.toLowerCase().includes(q) ||
       t.merchant_code?.toLowerCase().includes(q)
 
     const matchesStatus = statusFilter === 'all' || t.status === statusFilter
@@ -83,7 +88,7 @@ export default function CustomersManager({
     const q = search.toLowerCase().trim()
     if (!q) return true
     return (
-      c.user_phone?.toLowerCase().includes(q) ||
+      c.user_id?.toLowerCase().includes(q) ||
       c.consent_type?.toLowerCase().includes(q) ||
       c.channel?.toLowerCase().includes(q)
     )
@@ -179,7 +184,7 @@ export default function CustomersManager({
               <thead>
                 <tr className="bg-gray-50/80 border-b border-border text-left">
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
-                    Customer Phone
+                    Customer Identity
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider text-right">
                     Transactions (30d)
@@ -201,13 +206,13 @@ export default function CustomersManager({
                   </tr>
                 ) : (
                   filteredCustomers.map((c) => (
-                    <tr key={c.customer_phone} className="hover:bg-gray-50/50 transition-colors">
+                    <tr key={c.customer_id} className="hover:bg-gray-50/50 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs">
                         <Link
-                          href={`/dashboard/customers/${encodeURIComponent(c.customer_phone)}`}
+                          href={`/dashboard/customers/${c.customer_id}`}
                           className="font-bold text-ink hover:text-brand underline decoration-brand/40 underline-offset-2"
                         >
-                          {c.customer_phone}
+                          <span title={c.customer_id}>{shortId(c.customer_id)}</span>
                         </Link>
                       </td>
                       <td className="px-4 py-3 text-xs text-muted text-right font-mono">
@@ -340,10 +345,10 @@ export default function CustomersManager({
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-muted">
                         <Link
-                          href={`/dashboard/customers/${encodeURIComponent(tx.customer_phone)}`}
+                          href={tx.customer_id ? `/dashboard/customers/${tx.customer_id}` : '#'}
                           className="hover:text-brand underline decoration-brand/30"
                         >
-                          {tx.customer_phone}
+                          <span title={tx.customer_id ?? undefined}>{shortId(tx.customer_id)}</span>
                         </Link>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-muted">
@@ -389,7 +394,7 @@ export default function CustomersManager({
               <thead>
                 <tr className="bg-gray-50/80 border-b border-border text-left">
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
-                    Customer Phone
+                    Customer Identity
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
                     Consent Type
@@ -420,10 +425,10 @@ export default function CustomersManager({
                     <tr key={c.id} className="hover:bg-gray-50/50 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs text-ink font-semibold">
                         <Link
-                          href={`/dashboard/customers/${encodeURIComponent(c.user_phone)}`}
+                          href={c.user_id ? `/dashboard/customers/${c.user_id}` : '#'}
                           className="hover:text-brand underline decoration-brand/30"
                         >
-                          {c.user_phone}
+                          <span title={c.user_id ?? undefined}>{shortId(c.user_id)}</span>
                         </Link>
                       </td>
                       <td className="px-4 py-3 text-xs text-ink font-medium capitalize">

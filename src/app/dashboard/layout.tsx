@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import Sidebar from '@/components/Sidebar'
 import NotificationBell from '@/components/NotificationBell'
 
@@ -7,14 +7,12 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode
 }) {
-  const supabase = createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // Renders only for a verified, active staff identity.
+  const staff = await requireStaff()
 
   return (
     <div className="min-h-screen bg-cream">
-      <Sidebar userEmail={user?.email} />
+      <Sidebar userEmail={staff.authEmail ?? undefined} />
 
       {/* Main area offset by sidebar width */}
       <div className="ml-56 min-h-screen flex flex-col">

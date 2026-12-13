@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import PageHeader from '@/components/PageHeader'
 import StatCard from '@/components/StatCard'
 import Badge from '@/components/Badge'
@@ -16,12 +17,12 @@ function formatTime(iso: string) {
   })
 }
 
-function maskPhone(phone: string) {
-  if (!phone) return '—'
-  return `...${phone.slice(-6)}`
+function shortId(id: string | null) {
+  return id ? `${id.slice(0, 8)}…` : '—'
 }
 
 export default async function DashboardPage() {
+  await requireStaff()
   const supabase = createClient()
 
   const todayStart = new Date()
@@ -51,7 +52,7 @@ export default async function DashboardPage() {
 
     supabase
       .from('transactions')
-      .select('customer_phone')
+      .select('customer_id')
       .gte('created_at', sevenDaysAgo.toISOString()),
 
     supabase
@@ -66,7 +67,7 @@ export default async function DashboardPage() {
     supabase
       .from('transactions')
       .select(
-        'transaction_code, customer_phone, merchant_code, amount, nx_redeemed, nx_earned, status, created_at'
+        'transaction_code, customer_id, merchant_code, amount, nx_redeemed, nx_earned, status, created_at'
       )
       .order('created_at', { ascending: false })
       .limit(10),
@@ -91,7 +92,7 @@ export default async function DashboardPage() {
   ).size
 
   const uniqueCustomers = new Set(
-    (activeCustomersRaw ?? []).map((r) => r.customer_phone).filter(Boolean)
+    (activeCustomersRaw ?? []).map((r) => r.customer_id).filter(Boolean)
   ).size
 
   const nxCirculation =
@@ -288,7 +289,9 @@ export default async function DashboardPage() {
                       {txn.transaction_code}
                     </td>
                     <td className="px-4 py-3 text-muted">
-                      {maskPhone(txn.customer_phone)}
+                      <span className="font-mono text-xs" title={txn.customer_id ?? undefined}>
+                        {shortId(txn.customer_id)}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-ink font-medium">
                       {txn.merchant_code}

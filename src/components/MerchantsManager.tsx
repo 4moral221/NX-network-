@@ -3,16 +3,12 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import Badge from '@/components/Badge'
-import {
-  approveMerchantApplication,
-  rejectMerchantApplication,
-} from '@/app/dashboard/actions'
+import { reviewMerchantApplication } from '@/app/dashboard/actions'
 
 export interface MerchantItem {
   id: string
   merchant_code: string
   name?: string
-  phone?: string
   franchise_tier?: string
   status?: string
   location?: string
@@ -21,8 +17,6 @@ export interface MerchantItem {
 
 export interface ApplicationItem {
   id: number
-  phone: string
-  business_name?: string
   location?: string
   status: string
   merchant_code?: string
@@ -32,7 +26,7 @@ export interface ApplicationItem {
 
 export interface ConsentItem {
   id: number
-  user_phone: string
+  user_id: string | null
   consent_type: string
   version?: string
   channel?: string
@@ -44,6 +38,10 @@ interface MerchantsManagerProps {
   merchants: MerchantItem[]
   applications: ApplicationItem[]
   consents: ConsentItem[]
+}
+
+function shortId(id: string | null) {
+  return id ? `${id.slice(0, 8)}…` : '—'
 }
 
 export default function MerchantsManager({
@@ -65,7 +63,6 @@ export default function MerchantsManager({
     return (
       m.merchant_code?.toLowerCase().includes(q) ||
       m.name?.toLowerCase().includes(q) ||
-      m.phone?.toLowerCase().includes(q) ||
       m.location?.toLowerCase().includes(q)
     )
   })
@@ -75,8 +72,6 @@ export default function MerchantsManager({
     const q = search.toLowerCase().trim()
     if (!q) return true
     return (
-      a.phone?.toLowerCase().includes(q) ||
-      a.business_name?.toLowerCase().includes(q) ||
       a.location?.toLowerCase().includes(q)
     )
   })
@@ -86,34 +81,32 @@ export default function MerchantsManager({
     const q = search.toLowerCase().trim()
     if (!q) return true
     return (
-      c.user_phone?.toLowerCase().includes(q) ||
+      c.user_id?.toLowerCase().includes(q) ||
       c.consent_type?.toLowerCase().includes(q) ||
       c.channel?.toLowerCase().includes(q)
     )
   })
 
   function handleApprove(app: ApplicationItem) {
-    if (!confirm(`Approve application for "${app.business_name || app.phone}"?`)) return
     startTransition(async () => {
-      const res = await approveMerchantApplication(app.id, app.phone, app.business_name || 'Merchant')
-      if (res.success) {
-        setActionMessage({ id: app.id, text: `✓ Approved! Code assigned: ${res.merchantCode}` })
-      } else {
-        setActionMessage({ id: app.id, text: `Error: ${res.error}`, isError: true })
-      }
+      const res = await reviewMerchantApplication(app.id, 'approve')
+      setActionMessage({
+        id: app.id,
+        text: res.success ? res.message ?? 'Approved.' : res.error ?? 'Approval failed.',
+        isError: !res.success,
+      })
     })
   }
 
   function handleReject(app: ApplicationItem) {
-    const reason = prompt('Optional rejection reason:', 'Application criteria not met')
-    if (reason === null) return
+    if (!confirm('Reject this application? The decision is recorded in the audit trail.')) return
     startTransition(async () => {
-      const res = await rejectMerchantApplication(app.id, app.phone, reason)
-      if (res.success) {
-        setActionMessage({ id: app.id, text: 'Application rejected.' })
-      } else {
-        setActionMessage({ id: app.id, text: `Error: ${res.error}`, isError: true })
-      }
+      const res = await reviewMerchantApplication(app.id, 'reject')
+      setActionMessage({
+        id: app.id,
+        text: res.success ? res.message ?? 'Application rejected.' : res.error ?? 'Rejection failed.',
+        isError: !res.success,
+      })
     })
   }
 
@@ -233,9 +226,6 @@ export default function MerchantsManager({
                     Name / Business
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
-                    Phone
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
                     Tier
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
@@ -269,9 +259,6 @@ export default function MerchantsManager({
                       </td>
                       <td className="px-4 py-3 font-medium text-ink text-xs">
                         {m.name || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-xs font-mono text-muted">
-                        {m.phone || '—'}
                       </td>
                       <td className="px-4 py-3">
                         <span className="inline-block px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
@@ -320,9 +307,6 @@ export default function MerchantsManager({
                     Business Name
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
-                    Phone
-                  </th>
-                  <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
                     Location
                   </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
@@ -339,7 +323,7 @@ export default function MerchantsManager({
               <tbody className="divide-y divide-border">
                 {filteredApps.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-muted text-xs">
+                    <td colSpan={5} className="px-4 py-12 text-center text-muted text-xs">
                       No pending merchant registration applications at this time.
                     </td>
                   </tr>
@@ -347,12 +331,9 @@ export default function MerchantsManager({
                   filteredApps.map((app) => (
                     <tr key={app.id} className="hover:bg-amber-50/30 transition-colors">
                       <td className="px-4 py-3">
-                        <span className="font-semibold text-xs text-ink">
-                          {app.business_name || 'New Merchant'}
+                        <span className="text-xs text-muted italic">
+                          Restricted (encrypted)
                         </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs font-mono text-muted">
-                        {app.phone}
                       </td>
                       <td className="px-4 py-3 text-xs text-muted">
                         {app.location || '—'}
@@ -375,6 +356,7 @@ export default function MerchantsManager({
                           <button
                             onClick={() => handleApprove(app)}
                             disabled={isPending}
+                            title="Requires an atomic, audited approval RPC"
                             className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-xs font-medium shadow-sm transition disabled:opacity-50"
                           >
                             Approve
@@ -382,6 +364,7 @@ export default function MerchantsManager({
                           <button
                             onClick={() => handleReject(app)}
                             disabled={isPending}
+                            title="Requires an atomic, audited rejection RPC"
                             className="px-3 py-1 bg-gray-100 hover:bg-red-50 hover:text-red-700 text-muted rounded text-xs font-medium transition disabled:opacity-50"
                           >
                             Reject
@@ -404,9 +387,6 @@ export default function MerchantsManager({
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50/80 border-b border-border text-left">
-                  <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
-                    Phone
-                  </th>
                   <th className="px-4 py-3 text-xs font-medium text-muted uppercase tracking-wider">
                     Consent Type
                   </th>
@@ -434,8 +414,8 @@ export default function MerchantsManager({
                 ) : (
                   filteredConsents.map((c) => (
                     <tr key={c.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="px-4 py-3 font-mono text-xs text-ink font-semibold">
-                        {c.user_phone}
+                      <td className="px-4 py-3 font-mono text-xs text-ink font-semibold" title={c.user_id ?? undefined}>
+                        {shortId(c.user_id)}
                       </td>
                       <td className="px-4 py-3 text-xs text-ink font-medium capitalize">
                         {c.consent_type?.replace(/_/g, ' ')}

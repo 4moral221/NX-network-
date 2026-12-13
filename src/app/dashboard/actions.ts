@@ -1,163 +1,83 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
+import { requireStaffForAction, actionDenied } from '@/lib/staff-auth'
 import { revalidatePath } from 'next/cache'
 
-export async function approveMerchantApplication(
-  applicationId: number,
-  phone: string,
-  businessName: string
-) {
-  const supabase = createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  const operatorEmail = user?.email || 'admin@nxnetwork.co'
+type ActionResult = { success: boolean; error?: string; message?: string }
 
-  // Generate unique merchant code e.g. M + last 6 digits of phone
-  const cleanPhone = phone.replace(/\D/g, '')
-  const suffix = cleanPhone.slice(-6) || Math.floor(100000 + Math.random() * 900000).toString()
-  const merchantCode = `M${suffix}`
-
-  // 1. Update merchant application
-  const { error: appErr } = await supabase
-    .from('merchant_applications')
-    .update({
-      status: 'approved',
-      approved_at: new Date().toISOString(),
-      reviewed_at: new Date().toISOString(),
-      reviewed_by: operatorEmail,
-      merchant_code: merchantCode,
-    })
-    .eq('id', applicationId)
-
-  if (appErr) {
-    return { success: false, error: appErr.message }
+/** Extracts a human-readable status from an RPC payload without inventing fields. */
+function rpcMessage(data: unknown): string | undefined {
+  if (typeof data === 'string') return data
+  if (typeof data === 'object' && data !== null) {
+    const record = data as Record<string, unknown>
+    for (const key of ['status', 'message', 'result']) {
+      if (typeof record[key] === 'string') return record[key] as string
+    }
   }
-
-  // 2. Update or insert into public.users
-  const { data: existingUser } = await supabase
-    .from('users')
-    .select('id, phone')
-    .eq('phone', phone)
-    .maybeSingle()
-
-  if (existingUser) {
-    await supabase
-      .from('users')
-      .update({
-        role: 'merchant',
-        merchant_code: merchantCode,
-        status: 'active',
-        name: businessName || 'Merchant',
-        franchise_tier: 'BASIC',
-      })
-      .eq('id', existingUser.id)
-  } else {
-    await supabase.from('users').insert({
-      phone,
-      name: businessName || 'Merchant',
-      role: 'merchant',
-      merchant_code: merchantCode,
-      status: 'active',
-      franchise_tier: 'BASIC',
-    })
-  }
-
-  // 3. Log to ops_audit_logs
-  await supabase.from('ops_audit_logs').insert({
-    agent_email: operatorEmail,
-    action: 'APPROVE_MERCHANT_APPLICATION',
-    target_id: String(applicationId),
-    details: {
-      phone,
-      business_name: businessName,
-      merchant_code: merchantCode,
-      timestamp: new Date().toISOString(),
-    },
-  })
-
-  revalidatePath('/dashboard/merchants')
-  return { success: true, merchantCode }
+  return undefined
 }
 
-export async function rejectMerchantApplication(
+/**
+ * Merchant approval/rejection.
+ *
+ * The RPC approve_reject_merchant_application({ p_application_id, p_decision })
+ * performs identity creation, application status change and the audit insert
+ * atomically, derives the actor from the authenticated session, and is
+ * idempotent for completed applications. It does NOT send the merchant an SMS -
+ * approval status and notification delivery are separate concerns.
+ */
+export async function reviewMerchantApplication(
   applicationId: number,
-  phone: string,
-  reason?: string
-) {
+  decision: 'approve' | 'reject'
+): Promise<ActionResult> {
+  const staff = await requireStaffForAction()
+  if (!staff) return actionDenied()
+
   const supabase = createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  const operatorEmail = user?.email || 'admin@nxnetwork.co'
-
-  const { error: appErr } = await supabase
-    .from('merchant_applications')
-    .update({
-      status: 'rejected',
-      reviewed_at: new Date().toISOString(),
-      reviewed_by: operatorEmail,
-    })
-    .eq('id', applicationId)
-
-  if (appErr) {
-    return { success: false, error: appErr.message }
-  }
-
-  // Log to ops_audit_logs
-  await supabase.from('ops_audit_logs').insert({
-    agent_email: operatorEmail,
-    action: 'REJECT_MERCHANT_APPLICATION',
-    target_id: String(applicationId),
-    details: {
-      phone,
-      reason: reason || 'Not specified',
-      timestamp: new Date().toISOString(),
-    },
+  const { data, error } = await supabase.rpc('approve_reject_merchant_application', {
+    p_application_id: applicationId,
+    p_decision: decision,
   })
 
+  if (error) {
+    return { success: false, error: error.message }
+  }
+
   revalidatePath('/dashboard/merchants')
-  return { success: true }
+  const status = rpcMessage(data)
+  return {
+    success: true,
+    message: status
+      ? `Application ${decision}d: ${status}. Merchant notification: not sent by this action.`
+      : `Application ${decision}d. Merchant notification: not sent by this action.`,
+  }
 }
 
+/**
+ * Configuration update.
+ *
+ * update_nx_config_audited({ p_key, p_new_value }) validates the key and value
+ * in the database, then updates nx_config and writes the audit record in the
+ * same transaction. The actor is derived from the session - never passed.
+ */
 export async function updateConfigParameter(
   key: string,
-  newValue: unknown,
-  oldValue: unknown
-) {
+  newValue: unknown
+): Promise<ActionResult> {
+  const staff = await requireStaffForAction()
+  if (!staff) return actionDenied()
+
   const supabase = createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  const operatorEmail = user?.email || 'admin@nxnetwork.co'
-
-  // 1. Update public.nx_config
-  const { error: updateErr } = await supabase
-    .from('nx_config')
-    .update({
-      value: newValue,
-      updated_at: new Date().toISOString(),
-      updated_by: operatorEmail,
-    })
-    .eq('key', key)
-
-  if (updateErr) {
-    return { success: false, error: updateErr.message }
-  }
-
-  // 2. Insert into ops_audit_logs
-  await supabase.from('ops_audit_logs').insert({
-    agent_email: operatorEmail,
-    action: 'UPDATE_CONFIG',
-    target_id: key,
-    details: {
-      old_value: oldValue,
-      new_value: newValue,
-      updated_at: new Date().toISOString(),
-    },
+  const { data, error } = await supabase.rpc('update_nx_config_audited', {
+    p_key: key,
+    p_new_value: newValue,
   })
 
+  if (error) {
+    return { success: false, error: error.message }
+  }
+
   revalidatePath('/dashboard/config')
-  return { success: true }
+  return { success: true, message: rpcMessage(data) ?? `Updated ${key}.` }
 }

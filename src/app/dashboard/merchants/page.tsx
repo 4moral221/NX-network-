@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import PageHeader from '@/components/PageHeader'
 import MerchantsManager, {
   type MerchantItem,
@@ -9,6 +10,7 @@ import MerchantsManager, {
 export const dynamic = 'force-dynamic'
 
 export default async function MerchantsPage() {
+  await requireStaff()
   const supabase = createClient()
 
   const [
@@ -18,18 +20,22 @@ export default async function MerchantsPage() {
   ] = await Promise.all([
     supabase
       .from('users')
-      .select('id, merchant_code, name, phone, franchise_tier, status, location, created_at')
+      .select(
+        'id, merchant_code, name, franchise_tier, status, location, created_at'
+      )
       .eq('role', 'merchant')
       .order('created_at', { ascending: false }),
 
     supabase
       .from('merchant_applications')
-      .select('id, phone, business_name, location, status, merchant_code, applied_at, national_id_display')
+      .select(
+        'id, status, location, merchant_code, applied_at, national_id_display'
+      )
       .order('applied_at', { ascending: false }),
 
     supabase
       .from('user_consents')
-      .select('id, user_phone, consent_type, version, channel, consented_at, revoked_at')
+      .select('id, user_id, consent_type, version, channel, consented_at, revoked_at')
       .order('consented_at', { ascending: false })
       .limit(50),
   ])

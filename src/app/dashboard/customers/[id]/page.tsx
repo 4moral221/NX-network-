@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import PageHeader from '@/components/PageHeader'
 import Badge from '@/components/Badge'
 import Link from 'next/link'
@@ -17,18 +18,22 @@ function formatTime(iso: string) {
   })
 }
 
-function maskPhone(phone: string) {
-  if (!phone) return '—'
-  return `...${phone.slice(-6)}`
+function shortId(id: string | null) {
+  return id ? `${id.slice(0, 8)}…` : '—'
 }
 
 interface PageProps {
-  params: { phone: string }
+  params: { id: string }
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export default async function CustomerDetailPage({ params }: PageProps) {
+  await requireStaff()
   const supabase = createClient()
-  const phone = decodeURIComponent(params.phone)
+  const customerId = decodeURIComponent(params.id)
+  const validId = UUID_RE.test(customerId)
 
   const [
     { data: userRecord },
@@ -36,41 +41,62 @@ export default async function CustomerDetailPage({ params }: PageProps) {
     { data: transactions },
     { data: recoveryRequests },
   ] = await Promise.all([
-    supabase
-      .from('users')
-      .select('*')
-      .eq('phone', phone)
-      .maybeSingle(),
+    validId
+      ? supabase
+          .from('users')
+          .select('id, name, status, created_at')
+          .eq('id', customerId)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
 
-    supabase
-      .from('ledger_entries')
-      .select('id, entry_type, amount, source, reference, expires_at, created_at')
-      .eq('customer_phone', phone)
-      .order('created_at', { ascending: false })
-      .limit(20),
+    validId
+      ? supabase
+          .from('ledger_entries')
+          .select('id, entry_type, amount, source, reference, expires_at, created_at')
+          .eq('account_id', customerId)
+          .order('created_at', { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: null }),
 
-    supabase
-      .from('transactions')
-      .select(
-        'transaction_code, merchant_code, amount, nx_earned, nx_redeemed, status, created_at'
-      )
-      .eq('customer_phone', phone)
-      .order('created_at', { ascending: false })
-      .limit(10),
+    validId
+      ? supabase
+          .from('transactions')
+          .select(
+            'transaction_code, merchant_code, amount, nx_earned, nx_redeemed, status, created_at'
+          )
+          .eq('customer_id', customerId)
+          .order('created_at', { ascending: false })
+          .limit(10)
+      : Promise.resolve({ data: null }),
 
-    supabase
-      .from('nx_recovery_requests')
-      .select('id, status, reason, created_at, resolved_at')
-      .eq('customer_phone', phone)
-      .order('created_at', { ascending: false }),
+    // Staff-only table with restricted column grants: select safe columns only
+    // (no phone ciphertexts, no legacy reviewer text fields).
+    validId
+      ? supabase
+          .from('nx_recovery_requests')
+          .select('id, status, created_at, resolved_at')
+          .eq('user_id', customerId)
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: null }),
   ])
 
-  // Try to fetch NX balance via RPC
+  // NX balance via the staff-scoped RPC: it verifies the live staff session
+  // and rejects non-staff callers. The old arbitrary-user RPC is not used.
   let nxBalance: number | null = null
-  const { data: balData } = await supabase.rpc('get_nx_balance', {
-    p_phone: phone,
-  })
-  if (balData !== null && balData !== undefined) nxBalance = balData
+  if (validId) {
+    const { data: balData } = await supabase.rpc('get_staff_customer_balance', {
+      p_user_id: customerId,
+    })
+    if (balData !== null && balData !== undefined) nxBalance = balData
+  }
+
+  if (!validId) {
+    return (
+      <div>
+        <PageHeader title="Invalid customer" subtitle="Customer id must be a UUID" />
+      </div>
+    )
+  }
 
   return (
     <div>
@@ -85,8 +111,8 @@ export default async function CustomerDetailPage({ params }: PageProps) {
           Back to Customers
         </Link>
         <PageHeader
-          title={`Customer ${maskPhone(phone)}`}
-          subtitle={phone}
+          title={`Customer ${shortId(customerId)}`}
+          subtitle={customerId}
         />
       </div>
 
@@ -98,11 +124,13 @@ export default async function CustomerDetailPage({ params }: PageProps) {
             <dl className="space-y-3 text-sm">
               <div>
                 <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Name</dt>
-                <dd className="text-ink font-medium">{userRecord.full_name ?? '—'}</dd>
+                <dd className="text-ink font-medium">{userRecord.name ?? '—'}</dd>
               </div>
               <div>
-                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Phone</dt>
-                <dd className="text-ink">{userRecord.phone ?? '—'}</dd>
+                <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Identity</dt>
+                <dd className="text-ink font-mono text-xs" title={userRecord.id}>
+                  {shortId(userRecord.id)}
+                </dd>
               </div>
               <div>
                 <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Status</dt>
@@ -122,7 +150,7 @@ export default async function CustomerDetailPage({ params }: PageProps) {
               </div>
             </dl>
           ) : (
-            <p className="text-sm text-muted">No registered user record for this phone number.</p>
+            <p className="text-sm text-muted">No registered user record for this identity.</p>
           )}
         </div>
 
@@ -160,9 +188,6 @@ export default async function CustomerDetailPage({ params }: PageProps) {
                     <Badge status={r.status} />
                     <span className="text-xs text-muted">{formatTime(r.created_at)}</span>
                   </div>
-                  {r.reason && (
-                    <p className="text-xs text-muted mt-1">{r.reason}</p>
-                  )}
                 </div>
               ))}
             </div>
