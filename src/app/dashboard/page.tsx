@@ -74,7 +74,7 @@ export default async function DashboardPage() {
 
     supabase
       .from('nx_logs')
-      .select('event_type, severity, timestamp, metadata')
+      .select('event_type, severity, timestamp')
       .in('severity', ['ERROR', 'CRITICAL'])
       .gte('timestamp', oneDayAgo.toISOString())
       .order('timestamp', { ascending: false })
