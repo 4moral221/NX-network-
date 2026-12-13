@@ -69,21 +69,22 @@ export default async function CustomerDetailPage({ params }: PageProps) {
           .limit(10)
       : Promise.resolve({ data: null }),
 
-    // nx_recovery_requests identity linkage is not yet confirmed for UUIDs;
-    // see the missing-contract note in the migration report. Query is best-effort.
+    // Staff-only table with restricted column grants: select safe columns only
+    // (no phone ciphertexts, no legacy reviewer text fields).
     validId
       ? supabase
           .from('nx_recovery_requests')
-          .select('id, status, reason, created_at, resolved_at')
+          .select('id, status, created_at, resolved_at')
           .eq('user_id', customerId)
           .order('created_at', { ascending: false })
       : Promise.resolve({ data: null }),
   ])
 
-  // NX balance via the UUID-keyed RPC (get_nx_balance took a plaintext phone).
+  // NX balance via the staff-scoped RPC: it verifies the live staff session
+  // and rejects non-staff callers. The old arbitrary-user RPC is not used.
   let nxBalance: number | null = null
   if (validId) {
-    const { data: balData } = await supabase.rpc('get_nx_balance_by_user_id', {
+    const { data: balData } = await supabase.rpc('get_staff_customer_balance', {
       p_user_id: customerId,
     })
     if (balData !== null && balData !== undefined) nxBalance = balData
@@ -187,9 +188,6 @@ export default async function CustomerDetailPage({ params }: PageProps) {
                     <Badge status={r.status} />
                     <span className="text-xs text-muted">{formatTime(r.created_at)}</span>
                   </div>
-                  {r.reason && (
-                    <p className="text-xs text-muted mt-1">{r.reason}</p>
-                  )}
                 </div>
               ))}
             </div>

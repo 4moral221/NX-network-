@@ -3,10 +3,7 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import Badge from '@/components/Badge'
-import {
-  approveMerchantApplication,
-  rejectMerchantApplication,
-} from '@/app/dashboard/actions'
+import { reviewMerchantApplication } from '@/app/dashboard/actions'
 
 export interface MerchantItem {
   id: string
@@ -92,23 +89,22 @@ export default function MerchantsManager({
 
   function handleApprove(app: ApplicationItem) {
     startTransition(async () => {
-      const res = await approveMerchantApplication(app.id, '', '')
+      const res = await reviewMerchantApplication(app.id, 'approve')
       setActionMessage({
         id: app.id,
-        text: res.success ? 'Approved.' : res.error,
+        text: res.success ? res.message ?? 'Approved.' : res.error ?? 'Approval failed.',
         isError: !res.success,
       })
     })
   }
 
   function handleReject(app: ApplicationItem) {
-    const reason = prompt('Optional rejection reason:', 'Application criteria not met')
-    if (reason === null) return
+    if (!confirm('Reject this application? The decision is recorded in the audit trail.')) return
     startTransition(async () => {
-      const res = await rejectMerchantApplication(app.id, '', reason)
+      const res = await reviewMerchantApplication(app.id, 'reject')
       setActionMessage({
         id: app.id,
-        text: res.success ? 'Application rejected.' : res.error,
+        text: res.success ? res.message ?? 'Application rejected.' : res.error ?? 'Rejection failed.',
         isError: !res.success,
       })
     })

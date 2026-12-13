@@ -1,53 +1,83 @@
 'use server'
 
-import {
-  requireStaffForAction,
-  actionDenied,
-  featureUnavailable,
-} from '@/lib/staff-auth'
+import { createClient } from '@/lib/supabase/server'
+import { requireStaffForAction, actionDenied } from '@/lib/staff-auth'
+import { revalidatePath } from 'next/cache'
+
+type ActionResult = { success: boolean; error?: string; message?: string }
+
+/** Extracts a human-readable status from an RPC payload without inventing fields. */
+function rpcMessage(data: unknown): string | undefined {
+  if (typeof data === 'string') return data
+  if (typeof data === 'object' && data !== null) {
+    const record = data as Record<string, unknown>
+    for (const key of ['status', 'message', 'result']) {
+      if (typeof record[key] === 'string') return record[key] as string
+    }
+  }
+  return undefined
+}
+
 /**
- * Batch 3 note: this dashboard performs NO direct writes to financial or
- * administrative tables. Merchant approval used to update
- * merchant_applications + users + ops_audit_logs as three uncoordinated
- * writes; config edits updated nx_config and wrote the audit row separately.
- * Both are disabled here until atomic, audited RPCs exist.
+ * Merchant approval/rejection.
+ *
+ * The RPC approve_reject_merchant_application({ p_application_id, p_decision })
+ * performs identity creation, application status change and the audit insert
+ * atomically, derives the actor from the authenticated session, and is
+ * idempotent for completed applications. It does NOT send the merchant an SMS -
+ * approval status and notification delivery are separate concerns.
  */
-
-export async function approveMerchantApplication(
-  _applicationId: number,
-  _phone: string,
-  _businessName: string
-) {
+export async function reviewMerchantApplication(
+  applicationId: number,
+  decision: 'approve' | 'reject'
+): Promise<ActionResult> {
   const staff = await requireStaffForAction()
   if (!staff) return actionDenied()
 
-  // Merchant approval mutates applications, identity and the ledger-adjacent
-  // pool. It must be a single audited RPC; the previous multi-write path also
-  // targeted dropped columns (users.phone, business_name, agent_email).
-  return featureUnavailable('merchant approval')
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc('approve_reject_merchant_application', {
+    p_application_id: applicationId,
+    p_decision: decision,
+  })
+
+  if (error) {
+    return { success: false, error: error.message }
+  }
+
+  revalidatePath('/dashboard/merchants')
+  const status = rpcMessage(data)
+  return {
+    success: true,
+    message: status
+      ? `Application ${decision}d: ${status}. Merchant notification: not sent by this action.`
+      : `Application ${decision}d. Merchant notification: not sent by this action.`,
+  }
 }
 
-export async function rejectMerchantApplication(
-  _applicationId: number,
-  _phone: string,
-  _reason?: string
-) {
-  const staff = await requireStaffForAction()
-  if (!staff) return actionDenied()
-
-  return featureUnavailable('merchant application rejection')
-}
-
+/**
+ * Configuration update.
+ *
+ * update_nx_config_audited({ p_key, p_new_value }) validates the key and value
+ * in the database, then updates nx_config and writes the audit record in the
+ * same transaction. The actor is derived from the session - never passed.
+ */
 export async function updateConfigParameter(
-  _key: string,
-  _newValue: unknown,
-  _oldValue: unknown
-) {
+  key: string,
+  newValue: unknown
+): Promise<ActionResult> {
   const staff = await requireStaffForAction()
   if (!staff) return actionDenied()
 
-  // nx_config holds financial rates and security limits. Updating it and
-  // writing its audit record separately is not atomic; no audited config RPC
-  // exists yet, so edits are unavailable.
-  return featureUnavailable('configuration changes')
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc('update_nx_config_audited', {
+    p_key: key,
+    p_new_value: newValue,
+  })
+
+  if (error) {
+    return { success: false, error: error.message }
+  }
+
+  revalidatePath('/dashboard/config')
+  return { success: true, message: rpcMessage(data) ?? `Updated ${key}.` }
 }

@@ -12,13 +12,36 @@ export interface StaffIdentity {
   staffRole: string | null
 }
 
+/** Reads the `session_id` claim from a Supabase Auth access token. */
+function sessionIdFromAccessToken(accessToken: string | undefined): string | null {
+  if (!accessToken) return null
+  try {
+    const part = accessToken.split('.')[1]
+    if (!part) return null
+    const normalized = part.replace(/-/g, '+').replace(/_/g, '/')
+    const payload = JSON.parse(atob(normalized)) as Record<string, unknown>
+    return typeof payload.session_id === 'string' ? payload.session_id : null
+  } catch {
+    return null
+  }
+}
+
+/** True when a PostgREST error means "no function matches these arguments". */
+function isSignatureMismatch(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: string }).code === 'PGRST202'
+  )
+}
+
 /**
  * Resolve the staff identity behind the current SSR cookie session.
  *
  * Two independent checks, both required:
  *  1. auth.getUser() verifies the Supabase Auth session cryptographically.
- *  2. nx_verify_identity_session validates the session against the live
- *     staff registry (nx_staff: staff UUID, auth UUID, active status, role).
+ *  2. nx_verify_identity_session confirms the supplied user and session IDs
+ *     match the caller's JWT and that the caller is active staff.
  *
  * User-editable metadata (raw_app_meta_data / raw_user_meta_data) is never
  * consulted for roles. Returns null when either check fails.
@@ -32,9 +55,28 @@ export async function getStaffIdentity(): Promise<StaffIdentity | null> {
   const user = authData.user
 
   // 2. Validate the session against the staff registry.
-  const { data: identityResult, error: identityError } = await supabase.rpc(
-    'nx_verify_identity_session'
-  )
+  const { data: sessionData } = await supabase.auth.getSession()
+  const sessionId = sessionIdFromAccessToken(sessionData.session?.access_token)
+
+  let identityResult: unknown = null
+  let identityError: unknown = null
+
+  if (sessionId) {
+    const primary = await supabase.rpc('nx_verify_identity_session', {
+      p_user_id: user.id,
+      p_session_id: sessionId,
+    })
+    identityResult = primary.data
+    identityError = primary.error
+  }
+
+  // Compatibility: if the deployed function has no parameters, call it bare.
+  if (!sessionId || isSignatureMismatch(identityError)) {
+    const fallback = await supabase.rpc('nx_verify_identity_session')
+    identityResult = fallback.data
+    identityError = fallback.error
+  }
+
   if (identityError || !identityResult) return null
 
   // Defensive parsing: the RPC may return a boolean, or an identity record.

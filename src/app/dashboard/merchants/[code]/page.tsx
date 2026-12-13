@@ -56,7 +56,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
 
     supabase
       .from('merchant_applications')
-      .select('*', { count: 'exact', head: true })
+      .select('id', { count: 'exact', head: true })
       .eq('merchant_code', code)
       .eq('status', 'pending'),
   ])

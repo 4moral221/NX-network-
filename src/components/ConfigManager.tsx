@@ -173,11 +173,7 @@ export default function ConfigManager({
     }
 
     startTransition(async () => {
-      const res = await updateConfigParameter(
-        editingItem.key,
-        parsedNewValue,
-        editingItem.value
-      )
+      const res = await updateConfigParameter(editingItem.key, parsedNewValue)
 
       if (res.success) {
         setConfigs((prev) =>
@@ -191,7 +187,9 @@ export default function ConfigManager({
               : c
           )
         )
-        setActionSuccess(`✓ Updated ${editingItem.key} successfully! Logged to audit trail.`)
+        setActionSuccess(
+          res.message ?? `✓ Updated ${editingItem.key} successfully! Logged to audit trail.`
+        )
         setEditingItem(null)
         setTimeout(() => setActionSuccess(null), 5000)
       } else {
