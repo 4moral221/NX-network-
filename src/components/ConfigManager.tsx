@@ -14,7 +14,7 @@ export interface ConfigItem {
 
 export interface AuditLogItem {
   id: number
-  agent_email: string
+  agent_staff_id: string | null
   action: string
   target_id: string
   details?: Record<string, unknown> | null
@@ -559,7 +559,9 @@ export default function ConfigManager({
               <tbody className="divide-y divide-border">
                 {auditLogs.slice(0, 10).map((log) => (
                   <tr key={log.id} className="hover:bg-gray-50/50">
-                    <td className="px-4 py-2.5 font-mono text-muted">{log.agent_email}</td>
+                    <td className="px-4 py-2.5 font-mono text-muted" title={log.agent_staff_id ?? undefined}>
+                      {log.agent_staff_id ? `${log.agent_staff_id.slice(0, 8)}…` : '—'}
+                    </td>
                     <td className="px-4 py-2.5 font-semibold text-ink">{log.action}</td>
                     <td className="px-4 py-2.5 font-mono text-brand font-bold">{log.target_id}</td>
                     <td className="px-4 py-2.5 font-mono text-muted max-w-xs truncate">

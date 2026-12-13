@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import { notFound } from 'next/navigation'
 import PageHeader from '@/components/PageHeader'
 import Badge from '@/components/Badge'
@@ -17,9 +18,8 @@ function formatTime(iso: string) {
   })
 }
 
-function maskPhone(phone: string) {
-  if (!phone) return '—'
-  return `...${phone.slice(-6)}`
+function shortId(id: string) {
+  return id ? `${id.slice(0, 8)}…` : '—'
 }
 
 interface PageProps {
@@ -27,6 +27,7 @@ interface PageProps {
 }
 
 export default async function MerchantDetailPage({ params }: PageProps) {
+  await requireStaff()
   const supabase = createClient()
   const { code } = params
 
@@ -37,7 +38,9 @@ export default async function MerchantDetailPage({ params }: PageProps) {
   ] = await Promise.all([
     supabase
       .from('users')
-      .select('*')
+      .select(
+        'id, merchant_code, name, franchise_tier, status, location, created_at'
+      )
       .eq('merchant_code', code)
       .eq('role', 'merchant')
       .single(),
@@ -45,7 +48,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
     supabase
       .from('transactions')
       .select(
-        'transaction_code, customer_phone, amount, nx_earned, nx_redeemed, status, created_at'
+        'transaction_code, customer_id, amount, nx_earned, nx_redeemed, status, created_at'
       )
       .eq('merchant_code', code)
       .order('created_at', { ascending: false })
@@ -92,7 +95,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
           Back to Merchants
         </Link>
         <PageHeader
-          title={merchant.business_name ?? merchant.full_name ?? code}
+          title={merchant.name ?? code}
           subtitle={`Merchant code: ${code}`}
         />
       </div>
@@ -111,12 +114,14 @@ export default async function MerchantDetailPage({ params }: PageProps) {
               <dd><Badge status={merchant.status ?? 'inactive'} /></dd>
             </div>
             <div>
-              <dt className="text-muted text-xs uppercase tracking-wide mb-1">Phone</dt>
-              <dd className="text-ink">{merchant.phone ?? '—'}</dd>
+              <dt className="text-muted text-xs uppercase tracking-wide mb-1">Identity</dt>
+              <dd className="font-mono text-xs text-muted" title={merchant.id}>
+                {shortId(merchant.id)}
+              </dd>
             </div>
             <div>
               <dt className="text-muted text-xs uppercase tracking-wide mb-1">Tier</dt>
-              <dd className="text-ink capitalize">{merchant.tier ?? '—'}</dd>
+              <dd className="text-ink capitalize">{merchant.franchise_tier ?? '—'}</dd>
             </div>
             <div>
               <dt className="text-muted text-xs uppercase tracking-wide mb-1">Location</dt>
@@ -223,7 +228,14 @@ export default async function MerchantDetailPage({ params }: PageProps) {
                 (transactions ?? []).map((txn) => (
                   <tr key={txn.transaction_code} className="hover:bg-cream/50">
                     <td className="px-4 py-3 font-mono text-xs">{txn.transaction_code}</td>
-                    <td className="px-4 py-3 text-muted">{maskPhone(txn.customer_phone)}</td>
+                    <td className="px-4 py-3 text-muted font-mono text-xs">
+                      <Link
+                        href={`/dashboard/customers/${txn.customer_id}`}
+                        className="hover:text-brand underline decoration-brand/30"
+                      >
+                        {shortId(txn.customer_id)}
+                      </Link>
+                    </td>
                     <td className="px-4 py-3">{formatKES(txn.amount ?? 0)}</td>
                     <td className="px-4 py-3 text-muted">{(txn.nx_earned ?? 0).toLocaleString()}</td>
                     <td className="px-4 py-3 text-muted">{(txn.nx_redeemed ?? 0).toLocaleString()}</td>

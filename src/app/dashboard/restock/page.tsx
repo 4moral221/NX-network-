@@ -1,8 +1,10 @@
 import { createClient } from '@/lib/supabase/server'
+import { requireStaff } from '@/lib/staff-auth'
 import PageHeader from '@/components/PageHeader'
 import RestockTabs from '@/components/RestockTabs'
 
 export default async function RestockPage() {
+  await requireStaff()
   const supabase = createClient()
 
   const [
