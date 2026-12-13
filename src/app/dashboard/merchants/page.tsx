@@ -21,7 +21,7 @@ export default async function MerchantsPage() {
     supabase
       .from('users')
       .select(
-        'id, merchant_code, name, franchise_tier, status, location, created_at'
+        'id, merchant_code, franchise_tier, status, location, created_at, role'
       )
       .eq('role', 'merchant')
       .order('created_at', { ascending: false }),

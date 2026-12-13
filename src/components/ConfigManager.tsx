@@ -9,7 +9,6 @@ export interface ConfigItem {
   description: string | null
   category: string | null
   updated_at: string | null
-  updated_by: string | null
 }
 
 export interface AuditLogItem {
@@ -17,7 +16,6 @@ export interface AuditLogItem {
   agent_staff_id: string | null
   action: string
   target_id: string
-  details?: Record<string, unknown> | null
   created_at: string
 }
 
@@ -516,7 +514,6 @@ export default function ConfigManager({
 
                     <div className="flex items-center gap-4 text-[11px] text-muted/70 pt-1">
                       <span>Updated: {formatRelativeTime(item.updated_at)}</span>
-                      {item.updated_by && <span>By: {item.updated_by}</span>}
                     </div>
                   </div>
 
@@ -550,7 +547,6 @@ export default function ConfigManager({
                   <th className="px-4 py-2.5 font-medium text-muted uppercase">Operator</th>
                   <th className="px-4 py-2.5 font-medium text-muted uppercase">Action</th>
                   <th className="px-4 py-2.5 font-medium text-muted uppercase">Parameter</th>
-                  <th className="px-4 py-2.5 font-medium text-muted uppercase">Change Details</th>
                   <th className="px-4 py-2.5 font-medium text-muted uppercase text-right">Timestamp</th>
                 </tr>
               </thead>
@@ -562,9 +558,6 @@ export default function ConfigManager({
                     </td>
                     <td className="px-4 py-2.5 font-semibold text-ink">{log.action}</td>
                     <td className="px-4 py-2.5 font-mono text-brand font-bold">{log.target_id}</td>
-                    <td className="px-4 py-2.5 font-mono text-muted max-w-xs truncate">
-                      {log.details ? JSON.stringify(log.details) : '—'}
-                    </td>
                     <td className="px-4 py-2.5 text-muted text-right">
                       {new Date(log.created_at).toLocaleString('en-KE')}
                     </td>

@@ -30,7 +30,8 @@ interface RestockBatch {
 interface RestockInvoice {
   id: number
   merchant_code: string
-  invoice_amount: number
+  nx_paid: number
+  cash_due: number
   status: string
   created_at: string
 }
@@ -360,7 +361,8 @@ function InvoicesTable({ rows }: { rows: RestockInvoice[] }) {
           <tr className="bg-cream border-b border-border text-left">
             <Th>Invoice</Th>
             <Th>Merchant</Th>
-            <Th>Amount</Th>
+            <Th>NX Paid</Th>
+            <Th>Cash Due</Th>
             <Th>Status</Th>
             <Th>Created</Th>
           </tr>
@@ -370,7 +372,8 @@ function InvoicesTable({ rows }: { rows: RestockInvoice[] }) {
             <tr key={inv.id} className="hover:bg-cream/50 transition-colors">
               <td className="px-4 py-3 font-mono text-xs text-muted">#{inv.id}</td>
               <td className="px-4 py-3 font-medium text-ink">{inv.merchant_code}</td>
-              <td className="px-4 py-3 font-semibold text-ink">{formatKES(Number(inv.invoice_amount ?? 0))}</td>
+              <td className="px-4 py-3 font-semibold text-ink">{formatKES(Number(inv.nx_paid ?? 0))}</td>
+              <td className="px-4 py-3 text-muted">{formatKES(Number(inv.cash_due ?? 0))}</td>
               <td className="px-4 py-3"><Badge status={inv.status} /></td>
               <td className="px-4 py-3 text-muted text-xs">{formatTime(inv.created_at)}</td>
             </tr>

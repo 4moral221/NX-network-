@@ -39,7 +39,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
     supabase
       .from('users')
       .select(
-        'id, merchant_code, name, franchise_tier, status, location, created_at'
+        'id, merchant_code, franchise_tier, status, location, created_at, role'
       )
       .eq('merchant_code', code)
       .eq('role', 'merchant')
@@ -61,26 +61,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
       .eq('status', 'pending'),
   ])
 
-  // Try to get pool data via RPC (best effort — may not exist)
-  let poolCap: number | null = null
-  let poolUsed: number | null = null
-
-  const { data: capData } = await supabase.rpc('get_merchant_cap', {
-    p_merchant_code: code,
-  })
-  if (capData !== null && capData !== undefined) poolCap = capData
-
-  const { data: remainingData } = await supabase.rpc('get_remaining_pool', {
-    p_merchant_code: code,
-  })
-  if (remainingData !== null && remainingData !== undefined && poolCap !== null) {
-    poolUsed = poolCap - remainingData
-  }
-
   if (!merchant) notFound()
-
-  const utilPct =
-    poolCap && poolUsed !== null ? Math.min(100, Math.round((poolUsed / poolCap) * 100)) : null
 
   return (
     <div>
@@ -95,7 +76,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
           Back to Merchants
         </Link>
         <PageHeader
-          title={merchant.name ?? code}
+          title={`Merchant ${code}`}
           subtitle={`Merchant code: ${code}`}
         />
       </div>
@@ -145,27 +126,7 @@ export default async function MerchantDetailPage({ params }: PageProps) {
         {/* Pool utilisation */}
         <div className="bg-white rounded-lg border border-border shadow-sm p-6">
           <h2 className="text-lg font-semibold text-ink mb-4">Pool Utilisation</h2>
-          {poolCap !== null && poolUsed !== null ? (
-            <div>
-              <div className="flex justify-between text-sm mb-2">
-                <span className="text-muted">Used</span>
-                <span className="font-medium text-ink">{utilPct}%</span>
-              </div>
-              {/* Progress bar */}
-              <div className="w-full h-3 rounded-full bg-cream border border-border overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-brand transition-all"
-                  style={{ width: `${utilPct}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-xs text-muted mt-2">
-                <span>{poolUsed.toLocaleString()} NX used</span>
-                <span>{poolCap.toLocaleString()} NX cap</span>
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-muted">Pool data unavailable</p>
-          )}
+          <p className="text-sm text-muted">Pool data unavailable</p>
 
           {pendingApps !== null && pendingApps > 0 && (
             <div className="mt-4 pt-4 border-t border-border">

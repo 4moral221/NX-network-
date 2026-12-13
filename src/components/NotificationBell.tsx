@@ -103,25 +103,8 @@ export default function NotificationBell() {
     }
   }, [isOpen])
 
-  // Mark single as read
-  async function markAsRead(id: string) {
-    await supabase.from('ops_notifications').update({ is_read: true }).eq('id', id)
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
-    )
-  }
-
-  // Mark all as read
-  async function markAllAsRead() {
-    const unreadIds = notifications.filter((n) => !n.is_read).map((n) => n.id)
-    if (unreadIds.length === 0) return
-    await supabase.from('ops_notifications').update({ is_read: true }).in('id', unreadIds)
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })))
-  }
-
   // Handle notification click → navigate
   function handleClick(notif: Notification) {
-    markAsRead(notif.id)
     const link = (notif.metadata?.link as string) || '/dashboard'
     window.location.href = link
   }
@@ -158,12 +141,7 @@ export default function NotificationBell() {
           <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-cream/50">
             <h3 className="text-sm font-semibold text-ink">Notifications</h3>
             {unreadCount > 0 && (
-              <button
-                onClick={markAllAsRead}
-                className="text-xs text-brand hover:text-brand/80 font-medium transition-colors"
-              >
-                Mark all as read
-              </button>
+              <span className="text-xs text-muted">{unreadCount} unread</span>
             )}
           </div>
 
