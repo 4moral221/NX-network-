@@ -26,15 +26,6 @@ function sessionIdFromAccessToken(accessToken: string | undefined): string | nul
   }
 }
 
-/** True when a PostgREST error means "no function matches these arguments". */
-function isSignatureMismatch(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { code?: string }).code === 'PGRST202'
-  )
-}
-
 /**
  * Resolve the staff identity behind the current SSR cookie session.
  *
@@ -58,44 +49,33 @@ export async function getStaffIdentity(): Promise<StaffIdentity | null> {
   const { data: sessionData } = await supabase.auth.getSession()
   const sessionId = sessionIdFromAccessToken(sessionData.session?.access_token)
 
-  let identityResult: unknown = null
-  let identityError: unknown = null
+  if (!sessionId) return null
 
-  if (sessionId) {
-    const primary = await supabase.rpc('nx_verify_identity_session', {
+  // The RPC binds the supplied ids to the caller's signed JWT and returns
+  // { ok, user_id, session_id, aal, staff: { staff_id, role } | null, partners }.
+  const { data: identityResult, error: identityError } = await supabase.rpc(
+    'nx_verify_identity_session',
+    {
       p_user_id: user.id,
       p_session_id: sessionId,
-    })
-    identityResult = primary.data
-    identityError = primary.error
-  }
-
-  // Compatibility: if the deployed function has no parameters, call it bare.
-  if (!sessionId || isSignatureMismatch(identityError)) {
-    const fallback = await supabase.rpc('nx_verify_identity_session')
-    identityResult = fallback.data
-    identityError = fallback.error
-  }
+    }
+  )
 
   if (identityError || !identityResult) return null
 
-  // Defensive parsing: the RPC may return a boolean, or an identity record.
-  let staffId: string | null = null
-  let staffRole: string | null = null
+  const record = identityResult as Record<string, unknown>
+  if (record.ok !== true) return null
 
-  if (typeof identityResult === 'object' && identityResult !== null) {
-    const record = identityResult as Record<string, unknown>
-    staffId =
-      (typeof record.staff_id === 'string' && record.staff_id) ||
-      (typeof record.id === 'string' && record.id) ||
-      null
-    staffRole = typeof record.role === 'string' ? record.role : null
-    // A record that carries no identity and no positive signal is a rejection.
-    if (!staffId && record.is_staff !== true && record.valid !== true) return null
-  } else if (identityResult !== true) {
-    // Non-boolean scalar (e.g. empty string) is not a valid identity.
-    return null
-  }
+  const staff = (record.staff ?? null) as {
+    staff_id?: unknown
+    role?: unknown
+  } | null
+
+  // The dashboard is staff-only: a valid non-staff session is denied.
+  const staffId = typeof staff?.staff_id === 'string' ? staff.staff_id : null
+  if (!staffId) return null
+
+  const staffRole = typeof staff?.role === 'string' ? staff.role : null
 
   return {
     authUserId: user.id,

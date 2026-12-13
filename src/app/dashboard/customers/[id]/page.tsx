@@ -44,7 +44,7 @@ export default async function CustomerDetailPage({ params }: PageProps) {
     validId
       ? supabase
           .from('users')
-          .select('id, name, status, created_at')
+          .select('id, merchant_code, role, status, created_at, franchise_tier')
           .eq('id', customerId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
@@ -74,7 +74,7 @@ export default async function CustomerDetailPage({ params }: PageProps) {
     validId
       ? supabase
           .from('nx_recovery_requests')
-          .select('id, status, created_at, resolved_at')
+          .select('id, status, created_at, verified_at, completed_at')
           .eq('user_id', customerId)
           .order('created_at', { ascending: false })
       : Promise.resolve({ data: null }),
@@ -124,7 +124,11 @@ export default async function CustomerDetailPage({ params }: PageProps) {
             <dl className="space-y-3 text-sm">
               <div>
                 <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Name</dt>
-                <dd className="text-ink font-medium">{userRecord.name ?? '—'}</dd>
+                <dd className="text-ink font-medium">
+                  {userRecord.merchant_code
+                    ? `Merchant ${userRecord.merchant_code}`
+                    : `Customer ${shortId(userRecord.id)}`}
+                </dd>
               </div>
               <div>
                 <dt className="text-muted text-xs uppercase tracking-wide mb-0.5">Identity</dt>

@@ -24,7 +24,7 @@ export default async function RestockPage() {
 
     supabase
       .from('restock_invoices')
-      .select('id, merchant_code, invoice_amount, status, created_at')
+      .select('id, merchant_code, nx_paid, cash_due, status, created_at')
       .order('created_at', { ascending: false }),
   ])
 

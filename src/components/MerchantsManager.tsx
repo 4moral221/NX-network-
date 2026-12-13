@@ -8,7 +8,6 @@ import { reviewMerchantApplication } from '@/app/dashboard/actions'
 export interface MerchantItem {
   id: string
   merchant_code: string
-  name?: string
   franchise_tier?: string
   status?: string
   location?: string
@@ -62,7 +61,6 @@ export default function MerchantsManager({
     if (!q) return true
     return (
       m.merchant_code?.toLowerCase().includes(q) ||
-      m.name?.toLowerCase().includes(q) ||
       m.location?.toLowerCase().includes(q)
     )
   })
@@ -258,7 +256,7 @@ export default function MerchantsManager({
                         </Link>
                       </td>
                       <td className="px-4 py-3 font-medium text-ink text-xs">
-                        {m.name || '—'}
+                        {m.merchant_code ? `Merchant ${m.merchant_code}` : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <span className="inline-block px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">

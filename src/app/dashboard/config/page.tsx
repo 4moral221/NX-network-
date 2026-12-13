@@ -15,12 +15,12 @@ export default async function ConfigPage() {
   ] = await Promise.all([
     supabase
       .from('nx_config')
-      .select('key, value, description, category, updated_at, updated_by')
+      .select('key, value, description, category, updated_at')
       .order('category', { ascending: true }),
 
     supabase
       .from('ops_audit_logs')
-      .select('id, agent_staff_id, action, target_id, details, created_at')
+      .select('id, agent_staff_id, action, target_id, created_at')
       .order('created_at', { ascending: false })
       .limit(20),
   ])

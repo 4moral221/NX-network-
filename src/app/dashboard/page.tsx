@@ -57,7 +57,7 @@ export default async function DashboardPage() {
 
     supabase
       .from('nx_recovery_requests')
-      .select('*', { count: 'exact', head: true })
+      .select('id', { count: 'exact', head: true })
       .eq('status', 'manual_review'),
 
     supabase
@@ -74,10 +74,10 @@ export default async function DashboardPage() {
 
     supabase
       .from('nx_logs')
-      .select('event_type, severity, created_at, metadata')
+      .select('event_type, severity, timestamp, metadata')
       .in('severity', ['ERROR', 'CRITICAL'])
-      .gte('created_at', oneDayAgo.toISOString())
-      .order('created_at', { ascending: false })
+      .gte('timestamp', oneDayAgo.toISOString())
+      .order('timestamp', { ascending: false })
       .limit(20),
   ])
 
@@ -235,7 +235,7 @@ export default async function DashboardPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-muted text-xs">
-                      {formatTime(alert.created_at)}
+                      {formatTime(alert.timestamp)}
                     </td>
                   </tr>
                 ))}

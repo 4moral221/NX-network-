@@ -57,10 +57,19 @@ describe('staff authorization boundary', () => {
     await expect(requireStaff()).rejects.toThrow('REDIRECT:/login')
   })
 
-  it('denies authenticated non-staff (RPC returns false)', async () => {
+  it('denies authenticated non-staff (session valid, staff record absent)', async () => {
     state.user = STAFF_USER
     state.accessToken = jwtWithSession('session-1')
-    state.rpcResponses = [{ data: false, error: null }]
+    state.rpcResponses = [{ data: { ok: true, staff: null, partners: [] }, error: null }]
+    expect(await getStaffIdentity()).toBeNull()
+  })
+
+  it('denies when the RPC reports ok:false', async () => {
+    state.user = STAFF_USER
+    state.accessToken = jwtWithSession('session-1')
+    state.rpcResponses = [
+      { data: { ok: false, reason: 'caller_identity_mismatch' }, error: null },
+    ]
     expect(await getStaffIdentity()).toBeNull()
   })
 
@@ -74,9 +83,23 @@ describe('staff authorization boundary', () => {
   it('accepts an active staff caller and passes user+session ids to the RPC', async () => {
     state.user = STAFF_USER
     state.accessToken = jwtWithSession('session-1')
-    state.rpcResponses = [{ data: true, error: null }]
+    state.rpcResponses = [
+      {
+        data: {
+          ok: true,
+          user_id: STAFF_USER.id,
+          session_id: 'session-1',
+          aal: 'aal1',
+          staff: { staff_id: 'staff-uuid', role: 'super_admin' },
+          partners: [],
+        },
+        error: null,
+      },
+    ]
     const identity = await getStaffIdentity()
     expect(identity?.authUserId).toBe(STAFF_USER.id)
+    expect(identity?.staffId).toBe('staff-uuid')
+    expect(identity?.staffRole).toBe('super_admin')
     expect(state.rpcCalls[0].name).toBe('nx_verify_identity_session')
     expect(state.rpcCalls[0].args).toEqual({
       p_user_id: STAFF_USER.id,
@@ -84,12 +107,10 @@ describe('staff authorization boundary', () => {
     })
   })
 
-  it('parses an identity record returned by the RPC', async () => {
+  it('rejects a payload that is not the documented contract shape', async () => {
     state.user = STAFF_USER
     state.accessToken = jwtWithSession('session-1')
-    state.rpcResponses = [{ data: { staff_id: 'staff-uuid', role: 'admin' }, error: null }]
-    const identity = await getStaffIdentity()
-    expect(identity?.staffId).toBe('staff-uuid')
-    expect(identity?.staffRole).toBe('admin')
+    state.rpcResponses = [{ data: true, error: null }]
+    expect(await getStaffIdentity()).toBeNull()
   })
 })
